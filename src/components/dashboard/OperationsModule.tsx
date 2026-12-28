@@ -1,15 +1,17 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Edit2, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Edit2, Plus, Search, Trash2, Users } from 'lucide-react';
 import { useApp } from '../../data/dataService';
-import { detectTimetableConflict, formatLkr } from '../../utils/logic';
+import { detectTimetableConflict, formatLkr, matchesStudentSearch } from '../../utils/logic';
 import type { ClassItem } from '../../types';
 import { ConfirmDialog, EmptyState, Modal, StatusLabel } from '../ui/SharedUI';
 
 export const ClassesModule: React.FC = () => {
-  const { db, updateDb, pushToast, tr } = useApp();
+  const { db, updateDb, flushCloudSyncNow, pushToast, tr } = useApp();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingClassId, setEditingClassId] = useState<string | null>(null);
   const [deleteClassTarget, setDeleteClassTarget] = useState<ClassItem | null>(null);
+  const [enrollClassTarget, setEnrollClassTarget] = useState<ClassItem | null>(null);
+  const [enrollStudentSearch, setEnrollStudentSearch] = useState('');
   const [draft, setDraft] = useState<Omit<ClassItem, 'id' | 'enrolledCount'>>({
     title: '',
     subject: 'Mathematics',
@@ -195,7 +197,17 @@ export const ClassesModule: React.FC = () => {
                   <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
                     <div className="h-full" style={{ width: `${fillPct}%`, backgroundColor: 'var(--theme-accent)' }} />
                   </div>
-                  <div className="flex items-center justify-end gap-1.5 pt-2">
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEnrollStudentSearch('');
+                        setEnrollClassTarget(c);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100"
+                    >
+                      <Users className="w-3 h-3" /> {tr('Enroll')}
+                    </button>
                     <button
                       type="button"
                       onClick={() => openEditModal(c)}
@@ -295,6 +307,111 @@ export const ClassesModule: React.FC = () => {
         }
         confirmLabel="Delete Class"
       />
+
+      <Modal
+        open={Boolean(enrollClassTarget)}
+        onClose={() => setEnrollClassTarget(null)}
+        title={enrollClassTarget ? `${tr('Enroll Students')} — ${enrollClassTarget.title}` : tr('Enroll Students')}
+        subtitle={tr('Check or uncheck students to update enrollment for this class immediately.')}
+      >
+        {enrollClassTarget && (() => {
+          const matchingStudents = db.students.filter((s) => matchesStudentSearch(s, enrollStudentSearch));
+          const enrolledCount = db.students.filter(
+            (s) => Array.isArray(s.enrolledClassIds) && s.enrolledClassIds.includes(enrollClassTarget.id),
+          ).length;
+
+          const toggleStudentInClass = async (studentId: string, enroll: boolean) => {
+            const st = db.students.find((s) => s.id === studentId);
+            if (!st) return;
+            updateDb((prev) => ({
+              ...prev,
+              students: prev.students.map((s) => {
+                if (s.id !== studentId) return s;
+                const existing = Array.isArray(s.enrolledClassIds) ? s.enrolledClassIds : [];
+                const nextIds = enroll
+                  ? Array.from(new Set([...existing, enrollClassTarget.id]))
+                  : existing.filter((id) => id !== enrollClassTarget.id);
+                return { ...s, enrolledClassIds: nextIds };
+              }),
+              auditLogs: [
+                {
+                  id: `aud-${Date.now()}`,
+                  actor: 'Centre Owner',
+                  role: 'Owner',
+                  action: enroll ? 'Enrolled student in class' : 'Removed student from class',
+                  target: `${st.name} (${st.id}) · ${enrollClassTarget.title}`,
+                  timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                },
+                ...prev.auditLogs,
+              ],
+            }));
+            void flushCloudSyncNow();
+          };
+
+          return (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 text-xs text-[#64748B]">
+                <span>{enrolledCount} / {enrollClassTarget.capacity} {tr('enrolled')}</span>
+                <span className="font-mono-num">{formatLkr(enrollClassTarget.monthlyFee)} / {tr('mo')}</span>
+              </div>
+              <div className="relative">
+                <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={enrollStudentSearch}
+                  onChange={(e) => setEnrollStudentSearch(e.target.value)}
+                  placeholder={tr('Search name or ID...')}
+                  className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+              {db.students.length === 0 ? (
+                <p className="text-xs text-[#64748B] py-4 text-center">{tr('No students registered yet.')}</p>
+              ) : matchingStudents.length === 0 ? (
+                <p className="text-xs text-[#64748B] py-4 text-center">{tr('No matching students found.')}</p>
+              ) : (
+                <div className="max-h-72 overflow-y-auto thin-scroll divide-y divide-slate-100 border border-slate-200 rounded-xl">
+                  {matchingStudents.map((st) => {
+                    const isEnrolled = Array.isArray(st.enrolledClassIds) && st.enrolledClassIds.includes(enrollClassTarget.id);
+                    return (
+                      <label
+                        key={st.id}
+                        className={`flex items-center gap-3 px-3.5 py-2.5 text-xs cursor-pointer transition-colors ${
+                          isEnrolled ? 'bg-emerald-50/70' : 'bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isEnrolled}
+                          onChange={(e) => void toggleStudentInClass(st.id, e.target.checked)}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-[#10233F] truncate">{st.name}</p>
+                          <p className="text-[11px] font-mono-num text-[#64748B] truncate">{st.id} · {tr(st.grade)}</p>
+                        </div>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isEnrolled ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
+                          {isEnrolled ? tr('Enrolled') : tr('Not enrolled')}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="flex justify-end pt-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnrollClassTarget(null);
+                    pushToast(`Updated enrollment for ${enrollClassTarget.title}.`, 'success');
+                  }}
+                  className="theme-accent-btn px-5 py-2 text-xs font-bold rounded-lg"
+                >
+                  {tr('Done')}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 };

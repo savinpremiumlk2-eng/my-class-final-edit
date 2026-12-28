@@ -221,8 +221,8 @@ export const ManagerDashboard: React.FC = () => {
   const saveStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!staffOwnerUid || !staffWorkspace) return;
-    if (!studentDraft.name.trim() || !studentDraft.school.trim() || !studentDraft.parentName.trim()) {
-      pushToast('Enter student name, school, and parent/guardian name.', 'error');
+    if (!studentDraft.name.trim()) {
+      pushToast('Student full name is required.', 'error');
       return;
     }
     setBusy(true);
@@ -1328,9 +1328,8 @@ export const ManagerDashboard: React.FC = () => {
               />
             </label>
             <label className="block">
-              <span className="text-xs font-bold text-[#10233F]">{tr('School *')}</span>
+              <span className="text-xs font-bold text-[#10233F]">{tr('School (Optional)')}</span>
               <input
-                required
                 value={studentDraft.school}
                 onChange={(e) => setStudentDraft({ ...studentDraft, school: e.target.value })}
                 className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
@@ -1357,9 +1356,8 @@ export const ManagerDashboard: React.FC = () => {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
-              <span className="text-xs font-bold text-[#10233F]">{tr('Parent / Guardian Name *')}</span>
+              <span className="text-xs font-bold text-[#10233F]">{tr('Parent / Guardian (Optional)')}</span>
               <input
-                required
                 value={studentDraft.parentName}
                 onChange={(e) => setStudentDraft({ ...studentDraft, parentName: e.target.value })}
                 className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"

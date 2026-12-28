@@ -2365,5 +2365,13 @@ export const SI_DICTIONARY: Record<string, string> = {
   'valid until': 'වලංගු වන්නේ:',
   'videos': 'වීඩියෝ',
   'your email': 'ඔබගේ විද්‍යුත් තැපෑල',
+  'Check or uncheck students to update enrollment for this class immediately.': 'මෙම පන්තියේ ඇතුළත් කිරීම් වහාම යාවත්කාලීන කිරීමට සිසුන් සලකුණු කරන්න හෝ ඉවත් කරන්න.',
+  'Enroll / Manage Classes': 'පන්තිවලට ඇතුළත් කරන්න / කළමනාකරණය',
+  'Enroll Students': 'සිසුන් ඇතුළත් කරන්න',
+  'Enroll in New Class': 'නව පන්තියකට ඇතුළත් කරන්න',
+  'No matching classes found.': 'ගැලපෙන පන්ති හමු නොවීය.',
+  'Tap Enroll on any class below to add this student right away.': 'මෙම ශිෂ්‍යයා වහාම එක් කිරීමට පහත ඕනෑම පන්තියක "ඇතුළත් කරන්න" ඔබන්න.',
+  'This student is already enrolled in all available classes.': 'මෙම ශිෂ්‍යයා දැනටමත් පවතින සියලුම පන්තිවලට ඇතුළත් වී ඇත.',
+  'enrolled': 'ඇතුළත් වී ඇත',
 };
 

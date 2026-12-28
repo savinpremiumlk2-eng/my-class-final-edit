@@ -468,6 +468,18 @@ function translatePatternToSinhala(input: string): string | null {
   if ((m = input.match(/^(\d+)\s+enrolled class(?:es)?\s+loaded$/i))) {
     return `ඇතුළත් වූ පන්ති ${m[1]} ක් පූරණය විය`;
   }
+  if ((m = input.match(/^Enrolled (.+) in (.+) locally\.$/i))) {
+    return `${m[1]} — ${m[2]} පන්තියට ප්‍රාදේශීයව ඇතුළත් කරන ලදී.`;
+  }
+  if ((m = input.match(/^Enrolled (.+) in (.+)\.$/i))) {
+    return `${m[1]} — ${m[2]} පන්තියට ඇතුළත් කරන ලදී.`;
+  }
+  if ((m = input.match(/^Removed (.+) from (.+)\.$/i))) {
+    return `${m[1]} — ${m[2]} පන්තියෙන් ඉවත් කරන ලදී.`;
+  }
+  if ((m = input.match(/^Updated enrollment for (.+)\.$/i))) {
+    return `${m[1]} සඳහා පන්ති ඇතුළත් කිරීම් යාවත්කාලීන කරන ලදී.`;
+  }
 
   return null;
 }

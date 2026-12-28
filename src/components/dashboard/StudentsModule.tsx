@@ -65,7 +65,7 @@ interface ParsedImportRow {
 const GRADE_OPTIONS = Array.from({ length: 13 }, (_, i) => `Grade ${i + 1}`);
 
 export const StudentsModule: React.FC = () => {
-  const { db, updateDb, openStudentProfile, setDashboardSection, pushToast, tr } = useApp();
+  const { db, updateDb, flushCloudSyncNow, openStudentProfile, setDashboardSection, pushToast, tr } = useApp();
   const [search, setSearch] = useState('');
   const [classFilter, setClassFilter] = useState('All');
   const [gradeFilter, setGradeFilter] = useState('All');
@@ -252,7 +252,7 @@ export const StudentsModule: React.FC = () => {
       parentEmail: s.parentEmail,
       address: s.address,
       branchId: s.branchId || db.branches[0]?.id || '',
-      enrolledClassIds: s.enrolledClassIds,
+      enrolledClassIds: Array.isArray(s.enrolledClassIds) ? [...s.enrolledClassIds] : [],
       scholarshipDiscountPercent: s.scholarshipDiscountPercent,
       freeCard: s.freeCard,
     });
@@ -262,19 +262,26 @@ export const StudentsModule: React.FC = () => {
   const saveStudent = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.name.trim()) {
-      setFormError(tr('Student full name is required.'));
+      const msg = tr('Student full name is required.');
+      setFormError(msg);
+      pushToast(msg, 'error');
       return;
     }
     if (draft.parentPhone.trim() && !validateSriLankanPhone(draft.parentPhone)) {
-      setFormError(tr('Enter a valid Sri Lankan parent phone number (e.g., 077 123 4567 or 771234567).'));
+      const msg = tr('Enter a valid Sri Lankan parent phone number (e.g., 077 123 4567 or 771234567).');
+      setFormError(msg);
+      pushToast(msg, 'error');
       return;
     }
     if (draft.phone.trim() && !validateSriLankanPhone(draft.phone)) {
-      setFormError(tr('Enter a valid Sri Lankan student phone number (e.g., 071 123 4567 or 711234567).'));
+      const msg = tr('Enter a valid Sri Lankan student phone number (e.g., 071 123 4567 or 711234567).');
+      setFormError(msg);
+      pushToast(msg, 'error');
       return;
     }
     const cleanParentPhone = normalizeSriLankanPhone(draft.parentPhone);
     const cleanStudentPhone = normalizeSriLankanPhone(draft.phone);
+    const cleanEnrolledIds = Array.from(new Set(draft.enrolledClassIds.filter(Boolean)));
 
     if (editingStudent) {
       updateDb((prev) => ({
@@ -291,6 +298,7 @@ export const StudentsModule: React.FC = () => {
                 phone: cleanStudentPhone,
                 address: draft.address.trim(),
                 branchId: draft.branchId || prev.branches[0]?.id || '',
+                enrolledClassIds: cleanEnrolledIds,
                 scholarshipDiscountPercent: Math.min(100, Math.max(0, Number(draft.scholarshipDiscountPercent) || 0)),
               }
             : s,
@@ -307,6 +315,7 @@ export const StudentsModule: React.FC = () => {
           ...prev.auditLogs,
         ],
       }));
+      void flushCloudSyncNow();
       pushToast(`Updated ${draft.name.trim()}`, 'success');
     } else {
       const today = getSriLankaDate();
@@ -330,7 +339,7 @@ export const StudentsModule: React.FC = () => {
           parentEmail: draft.parentEmail.trim(),
           emergencyContact: cleanParentPhone,
           branchId: draft.branchId || prev.branches[0]?.id || '',
-          enrolledClassIds: draft.enrolledClassIds,
+          enrolledClassIds: cleanEnrolledIds,
           registrationDate: today,
           status: 'active',
           cardToken: generateSecureCardToken('QRK'),
@@ -356,6 +365,7 @@ export const StudentsModule: React.FC = () => {
           ],
         };
       });
+      void flushCloudSyncNow();
       pushToast(`Registered ${draft.name.trim()} (${assignedId || 'unique ID'})`, 'success');
     }
     setFormOpen(false);
@@ -411,15 +421,17 @@ export const StudentsModule: React.FC = () => {
       ...prev,
       students: prev.students.map((s) => {
         if (!ids.has(s.id)) return s;
-        const has = s.enrolledClassIds.includes(bulkEnrollClassId);
+        const currentIds = Array.isArray(s.enrolledClassIds) ? s.enrolledClassIds : [];
+        const has = currentIds.includes(bulkEnrollClassId);
         if (mode === 'add') {
-          return has ? s : { ...s, enrolledClassIds: [...s.enrolledClassIds, bulkEnrollClassId] };
+          return has ? s : { ...s, enrolledClassIds: [...currentIds, bulkEnrollClassId] };
         }
         return has
-          ? { ...s, enrolledClassIds: s.enrolledClassIds.filter((c) => c !== bulkEnrollClassId) }
+          ? { ...s, enrolledClassIds: currentIds.filter((c) => c !== bulkEnrollClassId) }
           : s;
       }),
     }));
+    void flushCloudSyncNow();
     pushToast(
       mode === 'add'
         ? `Enrolled ${selectedIds.length} students into ${clsTitle}.`
@@ -1319,7 +1331,19 @@ export const StudentsModule: React.FC = () => {
               />
             )}
             {db.classes.length === 0 ? (
-              <p className="text-xs text-[#64748B]">{tr('No classes created yet. You can enroll this student after creating classes.')}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                <p className="text-xs text-[#92400E]">{tr('No classes created yet. You can enroll this student after creating classes.')}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormOpen(false);
+                    setDashboardSection('classes');
+                  }}
+                  className="text-xs font-bold text-[#92400E] underline hover:opacity-80"
+                >
+                  {tr('Create Class')}
+                </button>
+              </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto thin-scroll pr-1">
                 {filteredModalClasses.map((cls) => {
@@ -1519,6 +1543,7 @@ export const StudentProfileModule: React.FC = () => {
   const { db, updateDb, flushCloudSyncNow, selectedStudentId, setDashboardSection, pushToast, tr } = useApp();
   const [tab, setTab] = useState<'overview' | 'classes' | 'attendance' | 'payments' | 'receipts' | 'assessments' | 'materials' | 'notifications' | 'activity'>('overview');
   const [passClassId, setPassClassId] = useState<string>('');
+  const [enrollSearch, setEnrollSearch] = useState('');
 
   const student = db.students.find((s) => s.id === selectedStudentId) ?? db.students[0];
   if (!student) {
@@ -1677,6 +1702,13 @@ export const StudentProfileModule: React.FC = () => {
             <QrCodeSvg value={student.cardToken} size={64} />
           </div>
           <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('classes')}
+              className="theme-accent-btn inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg"
+            >
+              <Plus className="w-3.5 h-3.5" /> {tr('Enroll / Manage Classes')}
+            </button>
             <button type="button" onClick={toggleStatus} className="px-3.5 py-2 text-xs font-semibold border border-slate-300 rounded-lg hover:bg-slate-50">
               {student.status === 'active' ? tr('Suspend Student') : tr('Reactivate Student')}
             </button>
@@ -1823,21 +1855,177 @@ export const StudentProfileModule: React.FC = () => {
           </div>
         )}
 
-        {tab === 'classes' && (
-          <div className="divide-y divide-slate-100">
-            {enrolledClasses.length === 0 ? (
-              <p className="text-sm text-[#64748B]">{tr('No classes currently enrolled.')}</p>
-            ) : enrolledClasses.map((c) => (
-              <div key={c.id} className="py-3 flex flex-wrap justify-between gap-2 text-sm">
-                <div>
-                  <p className="font-semibold" style={{ color: 'var(--theme-primary)' }}>{c.title}</p>
-                  <p className="text-xs text-[#64748B]">{tr(c.dayOfWeek)} · {c.startTime}–{c.endTime} · {tr(c.mode)}</p>
+        {tab === 'classes' && (() => {
+          const currentEnrolledIds = Array.isArray(student.enrolledClassIds) ? student.enrolledClassIds : [];
+          const q = enrollSearch.trim().toLowerCase();
+          const availableClasses = db.classes.filter((c) => {
+            if (currentEnrolledIds.includes(c.id)) return false;
+            if (!q) return true;
+            return (
+              c.title.toLowerCase().includes(q) ||
+              c.subject.toLowerCase().includes(q) ||
+              c.grade.toLowerCase().includes(q) ||
+              c.dayOfWeek.toLowerCase().includes(q)
+            );
+          });
+
+          const toggleEnrollment = async (classId: string, enroll: boolean) => {
+            const cls = db.classes.find((c) => c.id === classId);
+            if (!cls) return;
+            updateDb((prev) => ({
+              ...prev,
+              students: prev.students.map((s) => {
+                if (s.id !== student.id) return s;
+                const existing = Array.isArray(s.enrolledClassIds) ? s.enrolledClassIds : [];
+                const nextIds = enroll
+                  ? Array.from(new Set([...existing, classId]))
+                  : existing.filter((id) => id !== classId);
+                return { ...s, enrolledClassIds: nextIds };
+              }),
+              auditLogs: [
+                {
+                  id: `aud-${Date.now()}`,
+                  actor: 'Centre Owner',
+                  role: 'Owner',
+                  action: enroll ? 'Enrolled student in class' : 'Removed student from class',
+                  target: `${student.name} (${student.id}) · ${cls.title}`,
+                  timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+                },
+                ...prev.auditLogs,
+              ],
+            }));
+            const saved = await flushCloudSyncNow();
+            pushToast(
+              enroll
+                ? saved
+                  ? `Enrolled ${student.name} in ${cls.title}.`
+                  : `Enrolled ${student.name} in ${cls.title} locally.`
+                : `Removed ${student.name} from ${cls.title}.`,
+              enroll ? 'success' : 'info',
+            );
+          };
+
+          return (
+            <div className="space-y-6">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h2 className="text-sm font-bold" style={{ color: 'var(--theme-primary)' }}>
+                    {tr('Enrolled Classes')} ({enrolledClasses.length})
+                  </h2>
                 </div>
-                <span className="font-mono-num text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{formatLkr(c.monthlyFee)} / {tr('mo')}</span>
+                {enrolledClasses.length === 0 ? (
+                  <p className="text-sm text-[#64748B] bg-slate-50 border border-slate-200 rounded-lg p-3">
+                    {tr('No classes currently enrolled.')}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    {enrolledClasses.map((c) => {
+                      const teacher = db.teachers.find((t) => t.id === c.teacherId);
+                      return (
+                        <div key={c.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-sm bg-white">
+                          <div className="min-w-0">
+                            <p className="font-semibold truncate" style={{ color: 'var(--theme-primary)' }}>{c.title}</p>
+                            <p className="text-xs text-[#64748B]">
+                              {tr(c.dayOfWeek)} · {c.startTime}–{c.endTime} · {tr(c.mode)}
+                              {teacher ? ` · ${teacher.name}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span className="font-mono-num text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>
+                              {formatLkr(c.monthlyFee)} / {tr('mo')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void toggleEnrollment(c.id, false)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-red-700 border border-red-200 rounded-lg hover:bg-red-50"
+                            >
+                              <X className="w-3.5 h-3.5" /> {tr('Remove')}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
-        )}
+
+              <div className="pt-5 border-t border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                  <div>
+                    <h2 className="text-sm font-bold" style={{ color: 'var(--theme-primary)' }}>
+                      {tr('Enroll in New Class')}
+                    </h2>
+                    <p className="text-xs text-[#64748B]">
+                      {tr('Tap Enroll on any class below to add this student right away.')}
+                    </p>
+                  </div>
+                  {db.classes.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setDashboardSection('classes')}
+                      className="theme-accent-btn inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> {tr('Create Class')}
+                    </button>
+                  )}
+                </div>
+
+                {db.classes.length > 0 && (
+                  <div className="space-y-3">
+                    {db.classes.length > 5 && (
+                      <div className="relative">
+                        <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="search"
+                          value={enrollSearch}
+                          onChange={(e) => setEnrollSearch(e.target.value)}
+                          placeholder={tr('Filter classes...')}
+                          className="w-full pl-9 pr-3 py-2 text-xs border border-slate-300 rounded-lg"
+                        />
+                      </div>
+                    )}
+                    {availableClasses.length === 0 ? (
+                      <p className="text-xs text-[#64748B] bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2.5">
+                        {enrollSearch.trim()
+                          ? tr('No matching classes found.')
+                          : tr('This student is already enrolled in all available classes.')}
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {availableClasses.map((c) => {
+                          const teacher = db.teachers.find((t) => t.id === c.teacherId);
+                          return (
+                            <div
+                              key={c.id}
+                              className="flex items-center justify-between gap-3 border border-slate-200 rounded-xl px-3.5 py-3 bg-slate-50/60 hover:bg-white transition-colors"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold truncate" style={{ color: 'var(--theme-primary)' }}>
+                                  {c.title}
+                                </p>
+                                <p className="text-[11px] text-[#64748B] truncate">
+                                  {tr(c.dayOfWeek)} · {c.startTime}–{c.endTime} · {formatLkr(c.monthlyFee)}
+                                  {teacher ? ` · ${teacher.name}` : ''}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void toggleEnrollment(c.id, true)}
+                                className="theme-accent-btn inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-lg shrink-0"
+                              >
+                                <Plus className="w-3.5 h-3.5" /> {tr('Enroll')}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {tab === 'attendance' && (
           <table className="w-full text-left text-sm">
