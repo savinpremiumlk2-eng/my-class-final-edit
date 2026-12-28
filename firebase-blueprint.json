@@ -1,0 +1,260 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Root tuition centre workspace document scoped to an authenticated verified owner account.",
+      "type": "object",
+      "x-primaryKey": "ownerUid",
+      "x-uniqueKeys": ["ownerUid", "email"],
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Primary key: Firebase Auth UID of the workspace owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Authenticated user email address (unique tenant key).",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the workspace owner.",
+          "maxLength": 200
+        },
+        "settings": {
+          "type": "object",
+          "description": "Centre settings map (name, institutionCode, studentIdPrefix, currency, timezone, preferences)."
+        },
+        "publicSite": {
+          "type": "object",
+          "description": "Public website builder configuration map."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "email",
+        "displayName",
+        "settings",
+        "publicSite",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceSlice": {
+      "title": "WorkspaceSlice",
+      "description": "Collection slice storing deduplicated domain records keyed by canonical primary key `id`.",
+      "type": "object",
+      "x-primaryKey": "sliceKey",
+      "x-foreignKeys": {
+        "ownerUid": "users/{ownerUid}.ownerUid"
+      },
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the parent workspace owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sliceKey": {
+          "type": "string",
+          "description": "Primary key within parent workspace: domain collection identifier matching the document ID.",
+          "enum": [
+            "branches",
+            "halls",
+            "subjects",
+            "classes",
+            "teachers",
+            "staff",
+            "students",
+            "attendance",
+            "sessions",
+            "feePlans",
+            "invoices",
+            "payments",
+            "expenses",
+            "cashHandovers",
+            "exams",
+            "results",
+            "questionBank",
+            "materials",
+            "assignments",
+            "onlineClasses",
+            "templates",
+            "deliveryLogs",
+            "enquiries",
+            "centres",
+            "saasPlans",
+            "auditLogs",
+            "platformAnnouncements"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "description": "List of domain record objects, each uniquely keyed by `id` (and natural keys for students, attendance, results, and staff)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp."
+        }
+      },
+      "required": ["ownerUid", "sliceKey", "items", "updatedAt"]
+    },
+    "StaffIndexPointer": {
+      "title": "StaffIndexPointer",
+      "description": "Direct-get pointer resolving an institute + username login to the owning workspace UID and staff Auth email (no passwords, no PII, listing disabled).",
+      "type": "object",
+      "x-primaryKey": "lookupKey",
+      "properties": {
+        "lookupKey": { "type": "string", "description": "Composite lookup key: <institutionKey>__<username> or fallback index key." },
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the owning institute." },
+        "accountId": { "type": "string", "description": "Primary key inside users/{ownerUid}/staffLogins." },
+        "authEmail": { "type": "string", "description": "Synthetic Firebase Auth email used strictly for Auth sign-in." },
+        "institutionCode": { "type": "string" },
+        "institutionName": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "accountId", "authEmail"]
+    },
+    "StaffUserBinding": {
+      "title": "StaffUserBinding",
+      "description": "Maps a staff member's Firebase Auth UID to their owning institute UID, staff account ID, RBAC role, and active/disabled status.",
+      "type": "object",
+      "x-primaryKey": "staffUid",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "accountId": { "type": "string" },
+        "username": { "type": "string" },
+        "role": { "type": "string", "enum": ["manager", "teacher", "card_marker"] },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "authVersion": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "accountId", "role", "status"]
+    },
+    "PublicCentreStatus": {
+      "title": "PublicCentreStatus",
+      "description": "Non-secret centre registration and hold/active status lookup record keyed by normalized email or institution code.",
+      "type": "object",
+      "x-primaryKey": "centreKey",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "email": { "type": "string" },
+        "institutionCode": { "type": "string" },
+        "institutionName": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "active", "hold", "suspended"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "institutionCode", "status"]
+    },
+    "StaffLoginAccount": {
+      "title": "StaffLoginAccount",
+      "description": "Owner-managed delegated staff account metadata stored under users/{ownerUid}/staffLogins. Never stores plaintext passwords or password hashes.",
+      "type": "object",
+      "x-primaryKey": "id",
+      "x-uniqueKeys": ["id", "username"],
+      "properties": {
+        "id": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "authUid": { "type": "string" },
+        "authEmail": { "type": "string" },
+        "authVersion": { "type": "integer" },
+        "institutionKey": { "type": "string" },
+        "institutionCode": { "type": "string" },
+        "institutionName": { "type": "string" },
+        "name": { "type": "string" },
+        "username": { "type": "string" },
+        "role": { "type": "string", "enum": ["manager", "teacher", "card_marker"] },
+        "status": { "type": "string", "enum": ["active", "disabled"] },
+        "deviceLockEnabled": { "type": "boolean" },
+        "approvedDevices": { "type": "array" },
+        "shiftStart": { "type": "string" },
+        "shiftEnd": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "authUid", "username", "role", "status"]
+    },
+    "StaffSecurityLog": {
+      "title": "StaffSecurityLog",
+      "description": "Immutable audit trail of staff logins, device approvals, PIN resets, and Card Marker / Manager actions.",
+      "type": "object",
+      "x-primaryKey": "id",
+      "properties": {
+        "id": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "accountId": { "type": "string" },
+        "username": { "type": "string" },
+        "role": { "type": "string" },
+        "action": { "type": "string" },
+        "detail": { "type": "string" },
+        "deviceLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "action", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/staffIndex/{lookupKey}": {
+      "schema": { "$ref": "#/entities/StaffIndexPointer" },
+      "description": "Direct-get pointer for staff username sign-in (allow list: false; verified owner write/delete)."
+    },
+    "/staffUsers/{staffUid}": {
+      "schema": { "$ref": "#/entities/StaffUserBinding" },
+      "description": "Maps staff Auth UID to owning workspace and RBAC role (allow list: false; self/owner/admin read; owner write/delete)."
+    },
+    "/publicCentres/{centreKey}": {
+      "schema": { "$ref": "#/entities/PublicCentreStatus" },
+      "description": "Non-secret centre status & registration records (direct get by email/code; admin list; admin or verified owner write)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Owner-scoped root workspace settings and public website configuration (PK: ownerUid). Readable by owner, admin, or active staff."
+    },
+    "/users/{userId}/slices/{sliceId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSlice" },
+      "description": "Owner-scoped domain collection slices (PK: sliceKey; item PK: id). Role-scoped writes for active Card Marker and Manager staff."
+    },
+    "/users/{userId}/staffLogins/{accountId}": {
+      "schema": { "$ref": "#/entities/StaffLoginAccount" },
+      "description": "Cloud staff login metadata and trusted device approvals (no passwords/hashes stored)."
+    },
+    "/users/{userId}/staffSecurityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/StaffSecurityLog" },
+      "description": "Immutable staff security & activity audit log (append-only for owner/active staff; no update/delete)."
+    },
+    "/platformConfig/{configId}": {
+      "description": "Platform config split by access level: 'public' (toggles, support contact, plans, announcements), 'billing' (signed-in bank details & grace policy), 'preferences' (admin theme/language)."
+    },
+    "/platformCentres/{centreKey}": {
+      "description": "Authoritative tuition centre tenant records keyed by sanitized lowercase email. Admin full access; verified owner can read own record and update non-billing profile/reminder preferences only."
+    },
+    "/subscriptionSubmissions/{submissionId}": {
+      "description": "Monthly company subscription receipt submission metadata. Verified owner can create pending & read own; admin can list, approve, reject, and delete."
+    },
+    "/subscriptionReceiptBlobs/{submissionId}": {
+      "description": "Base64 receipt image/PDF payload (<= 700 KB binary) isolated from metadata lists. Direct get by admin or owning verified email."
+    },
+    "/paymentReminders/{reminderId}": {
+      "description": "Payment reminders per institution. Verified owner can list own, create owner reminders, and acknowledge; admin full control."
+    },
+    "/platformAuditLogs/{logId}": {
+      "description": "Append-only Platform Owner audit logs."
+    }
+  }
+}

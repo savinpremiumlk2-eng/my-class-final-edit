@@ -1,0 +1,413 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9._\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function authEmailLower() {
+      return isSignedIn() && request.auth.token.email is string ? request.auth.token.email.lower() : '';
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        authEmailLower() == 'savinnekshadewasingha@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isActiveStaffOf(ownerUid) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/staffUsers/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staffUsers/$(request.auth.uid)).data.ownerUid == ownerUid
+        && get(/databases/$(database)/documents/staffUsers/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function staffRoleOf(ownerUid) {
+      return get(/databases/$(database)/documents/staffUsers/$(request.auth.uid)).data.role;
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'email',
+          'displayName',
+          'settings',
+          'publicSite',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'email',
+          'displayName',
+          'settings',
+          'publicSite',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerUid is string
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && data.email is string
+        && data.email.size() <= 200
+        && data.displayName is string
+        && data.displayName.size() <= 200
+        && data.settings is map
+        && data.settings.keys().size() <= 45
+        && data.publicSite is map
+        && data.publicSite.keys().size() <= 30
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSliceKey(sliceId) {
+      return sliceId in [
+        'branches',
+        'halls',
+        'subjects',
+        'classes',
+        'teachers',
+        'staff',
+        'students',
+        'attendance',
+        'sessions',
+        'feePlans',
+        'invoices',
+        'payments',
+        'expenses',
+        'cashHandovers',
+        'exams',
+        'results',
+        'questionBank',
+        'materials',
+        'assignments',
+        'onlineClasses',
+        'templates',
+        'deliveryLogs',
+        'enquiries',
+        'centres',
+        'saasPlans',
+        'auditLogs',
+        'platformAnnouncements'
+      ];
+    }
+
+    function isValidWorkspaceSlice(data, userId, sliceId) {
+      return data.keys().hasAll(['ownerUid', 'sliceKey', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'sliceKey', 'items', 'updatedAt'])
+        && data.ownerUid is string
+        && data.ownerUid == userId
+        && data.sliceKey is string
+        && data.sliceKey == sliceId
+        && isValidSliceKey(sliceId)
+        && data.items is list
+        && data.items.size() <= 2000
+        && (data.items.size() == 0 || data.items[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function canStaffWriteSlice(ownerUid, sliceId) {
+      return isActiveStaffOf(ownerUid) && (
+        (staffRoleOf(ownerUid) == 'card_marker' && sliceId in ['attendance', 'payments', 'cashHandovers']) ||
+        (staffRoleOf(ownerUid) == 'manager' && sliceId in ['students', 'classes', 'teachers', 'attendance', 'payments', 'invoices', 'cashHandovers'])
+      );
+    }
+
+    // Direct lookup pointer for staff username sign-in (no passwords, no PII, no list/enumeration)
+    match /staffIndex/{lookupKey} {
+      allow get: if isValidId(lookupKey);
+      allow list: if false;
+      allow create, update: if isValidId(lookupKey)
+        && isEmailVerified()
+        && incoming().ownerUid is string
+        && incoming().ownerUid == request.auth.uid;
+      allow delete: if isValidId(lookupKey)
+        && isEmailVerified()
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // Maps each staff Firebase Auth UID to their owning institute and RBAC role
+    match /staffUsers/{staffUid} {
+      allow get: if isValidId(staffUid) && isSignedIn() && (
+        request.auth.uid == staffUid ||
+        (resource != null && resource.data.ownerUid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if false;
+      allow create, update: if isValidId(staffUid)
+        && isEmailVerified()
+        && incoming().ownerUid is string
+        && incoming().ownerUid == request.auth.uid;
+      allow delete: if isValidId(staffUid)
+        && isEmailVerified()
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // Non-secret centre status & registration records (direct get by email/code)
+    match /publicCentres/{centreKey} {
+      allow get: if isValidId(centreKey);
+      allow list: if isAdmin();
+      allow create: if isValidId(centreKey) && (
+        isAdmin() ||
+        (isEmailVerified() && incoming().ownerUid == request.auth.uid)
+      );
+      allow update: if isValidId(centreKey) && (
+        isAdmin() ||
+        (isEmailVerified() && existing().ownerUid == request.auth.uid && incoming().ownerUid == request.auth.uid)
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Platform configuration (public toggles/plans/announcements vs signed-in billing bank details vs admin preferences)
+    match /platformConfig/{configId} {
+      allow get: if (
+        configId == 'public' ||
+        (configId == 'billing' && isSignedIn()) ||
+        (configId == 'preferences' && isAdmin())
+      );
+      allow list: if false;
+      allow create, update, delete: if isValidId(configId) && isAdmin();
+    }
+
+    // Authoritative tuition centre tenant records (doc ID = sanitized lowercase email)
+    match /platformCentres/{centreKey} {
+      allow get: if isValidId(centreKey) && (
+        isAdmin() ||
+        (isEmailVerified() && (
+          resource == null ||
+          resource.data.ownerUid == request.auth.uid ||
+          resource.data.email == authEmailLower()
+        ))
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(centreKey) && (
+        isAdmin() ||
+        (
+          isEmailVerified() &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().email == authEmailLower() &&
+          incoming().status in ['pending', 'trial', 'active']
+        )
+      );
+      allow update: if isValidId(centreKey) && (
+        isAdmin() ||
+        (
+          isEmailVerified() &&
+          existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'reminderPrefs',
+            'name',
+            'ownerName',
+            'phone',
+            'province',
+            'district',
+            'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(centreKey) && isAdmin();
+    }
+
+    // Monthly company subscription payment receipt metadata (lightweight for listing)
+    match /subscriptionSubmissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        isAdmin() ||
+        (isEmailVerified() && (resource == null || resource.data.ownerEmail == authEmailLower()))
+      );
+      allow list: if isAdmin() || (isEmailVerified() && resource.data.ownerEmail == authEmailLower());
+      allow create: if isValidId(submissionId)
+        && isEmailVerified()
+        && incoming().ownerUid == request.auth.uid
+        && incoming().ownerEmail == authEmailLower()
+        && incoming().status == 'pending'
+        && incoming().amount is number
+        && incoming().amount > 0;
+      allow update, delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // Separate receipt file blob docs (JPG/PNG/WEBP/PDF data URL <= ~700 KB binary)
+    match /subscriptionReceiptBlobs/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        isAdmin() ||
+        (isEmailVerified() && (resource == null || resource.data.ownerEmail == authEmailLower()))
+      );
+      allow list: if false;
+      allow create: if isValidId(submissionId)
+        && isEmailVerified()
+        && incoming().ownerUid == request.auth.uid
+        && incoming().ownerEmail == authEmailLower()
+        && incoming().dataUrl is string
+        && incoming().dataUrl.size() <= 980000;
+      allow update, delete: if isValidId(submissionId) && isAdmin();
+    }
+
+    // Payment reminders (platform-sent or owner-created)
+    match /paymentReminders/{reminderId} {
+      allow get: if isValidId(reminderId) && (
+        isAdmin() ||
+        (isEmailVerified() && (resource == null || resource.data.ownerEmail == authEmailLower()))
+      );
+      allow list: if isAdmin() || (isEmailVerified() && resource.data.ownerEmail == authEmailLower());
+      allow create: if isValidId(reminderId) && (
+        isAdmin() ||
+        (
+          isEmailVerified() &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().ownerEmail == authEmailLower() &&
+          incoming().createdBy == 'owner'
+        )
+      );
+      allow update: if isValidId(reminderId) && (
+        isAdmin() ||
+        (
+          isEmailVerified() &&
+          existing().ownerEmail == authEmailLower() &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['acknowledgedAt'])
+        )
+      );
+      allow delete: if isValidId(reminderId) && isAdmin();
+    }
+
+    // Immutable platform owner audit logs
+    match /platformAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (
+        (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+        isActiveStaffOf(userId)
+      );
+      allow list: if isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(userId)
+        && isEmailVerified()
+        && isOwner(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isEmailVerified()
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'settings',
+              'publicSite',
+              'displayName',
+              'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+
+      match /slices/{sliceId} {
+        allow get: if isValidId(userId)
+          && isValidId(sliceId)
+          && (
+            (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+            isActiveStaffOf(userId)
+          )
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == userId;
+        allow list: if isValidId(userId)
+          && (
+            (isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin())) ||
+            isActiveStaffOf(userId)
+          )
+          && get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == userId;
+        allow create: if isValidId(userId)
+          && isValidId(sliceId)
+          && isValidWorkspaceSlice(incoming(), userId, sliceId)
+          && incoming().updatedAt == request.time
+          && (
+            (isEmailVerified() && isOwner(userId) && incoming().ownerUid == request.auth.uid) ||
+            canStaffWriteSlice(userId, sliceId)
+          );
+        allow update: if isValidId(userId)
+          && isValidId(sliceId)
+          && isValidWorkspaceSlice(incoming(), userId, sliceId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().sliceKey == existing().sliceKey
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isEmailVerified()
+              && isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt'])
+            ) ||
+            (
+              canStaffWriteSlice(userId, sliceId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(userId)
+          && isValidId(sliceId)
+          && isEmailVerified()
+          && (isOwner(userId) || isAdmin());
+      }
+
+      // Direct cloud staff login records (NO passwords/hashes ever stored here!)
+      match /staffLogins/{accountId} {
+        allow get: if isValidId(userId) && isValidId(accountId) && (
+          (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+          (isActiveStaffOf(userId) && resource != null && resource.data.authUid == request.auth.uid)
+        );
+        allow list: if isValidId(userId) && isEmailVerified() && (isOwner(userId) || isAdmin());
+        allow create, delete: if isValidId(userId) && isValidId(accountId) && isEmailVerified() && (isOwner(userId) || isAdmin());
+        allow update: if isValidId(userId) && isValidId(accountId) && (
+          (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+          (
+            isActiveStaffOf(userId)
+            && resource != null
+            && resource.data.authUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['approvedDevices', 'lastLoginAt', 'lastLoginDevice', 'updatedAt'])
+          )
+        );
+      }
+
+      // Immutable staff security & activity audit log
+      match /staffSecurityLogs/{logId} {
+        allow get, list: if isValidId(userId) && isEmailVerified() && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(logId) && (
+          (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+          isActiveStaffOf(userId)
+        );
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,1413 @@
+# MASTER DEVELOPMENT PROMPT — SMART CLASS
+## Complete Multi-Tenant Tuition Management SaaS Website
+
+Act as a senior UI/UX designer, expert HTML5 developer, frontend architect and SaaS product engineer.
+
+Build a complete, professional, responsive, premium-quality website for **SMART CLASS**, a next-generation tuition management and educational business operating system designed primarily for the Sri Lankan market.
+
+This is a full multi-page website and interactive SaaS frontend, NOT merely a landing-page design.
+
+The website must have a complete public marketing website, authentication interfaces, platform owner dashboard, tuition centre management dashboard, teacher dashboard, staff interfaces and student/parent portal.
+
+---
+
+# 1. STRICT TECHNOLOGY REQUIREMENTS
+
+These requirements are mandatory.
+
+### Primary programming language: HTML5
+
+Use:
+
+- HTML5 for all page structures and content.
+- CSS3 for all styling, layouts, animations and responsive design.
+- Vanilla JavaScript (ES6+) for interactions and frontend logic.
+
+STRICTLY DO NOT USE:
+
+- React.
+- Next.js.
+- Vue.
+- Angular.
+- Svelte.
+- JSX.
+- TypeScript.
+- Tailwind CSS.
+- Bootstrap.
+- Material UI.
+- jQuery.
+- Frontend component frameworks.
+- Node-based frontend build systems.
+- Vite or Webpack.
+
+Do not convert the project into a React or SPA framework project.
+
+Use ordinary `.html`, `.css` and `.js` files.
+
+Use semantic HTML elements such as:
+`header`, `nav`, `main`, `section`, `article`, `aside`, `footer`, `form`, `table` and `dialog`.
+
+Use reusable JavaScript modules and shared CSS stylesheets without introducing a frontend framework.
+
+A lightweight external library may only be used where genuinely required for a capability such as QR decoding, and it must be isolated behind a clean adapter with a manual fallback.
+
+### Backend distinction
+
+Build a fully interactive frontend demonstration with a centralized mock data service and a clear API integration layer.
+
+Use mock data for demonstrations. Never claim that mock authentication, browser storage, simulated payments, simulated SMS or simulated hardware connections are production integrations.
+
+Keep the frontend ready to connect to a secure backend using REST APIs.
+
+For actual production deployment, tenant isolation, authentication, payment verification, messaging, subscriptions and financial records must be enforced server-side.
+
+---
+
+# 2. PRODUCT IDENTITY
+
+Product name: SMART CLASS
+
+Product category: Education Management SaaS / Tuition Management System.
+
+Primary market: Sri Lanka.
+
+Currency: LKR (Rs.).
+
+Timezone: Asia/Colombo.
+
+Supported interface languages:
+- English.
+- Sinhala.
+- Tamil.
+
+Brand positioning:
+
+"One Platform. Complete Tuition Management."
+
+Alternative headline:
+
+"Run Your Tuition Business Smarter."
+
+Brand personality:
+- Professional.
+- Innovative.
+- Reliable.
+- Modern.
+- Premium.
+- Educational.
+- Technology-driven.
+
+The platform must appeal to:
+1. Individual tuition teachers.
+2. Small tuition classes.
+3. Growing tuition academies.
+4. Large educational institutions.
+5. Multi-branch tuition businesses.
+6. Educational entrepreneurs.
+
+---
+
+# 3. VISUAL DESIGN SYSTEM
+
+Create a premium SaaS website comparable in design quality to modern enterprise software platforms.
+
+### Brand colours
+
+Primary navy: #10233F
+
+Primary blue: #2563EB
+
+Secondary blue: #3B82F6
+
+Light blue: #EFF6FF
+
+Background: #F8FAFC
+
+White: #FFFFFF
+
+Main text: #172033
+
+Muted text: #64748B
+
+Success: #16A34A
+
+Warning: #F59E0B
+
+Error: #DC2626
+
+Use a consistent colour system throughout the public site and dashboards.
+
+### Visual direction
+
+- Premium SaaS appearance.
+- Clean white backgrounds.
+- Subtle gradients.
+- Soft shadows.
+- Rounded cards.
+- Modern typography.
+- Balanced spacing.
+- Professional icons.
+- Beautiful charts.
+- Consistent button styles.
+- Clear visual hierarchy.
+- Carefully designed empty states.
+- Smooth but restrained animations.
+
+Avoid:
+- Excessive gradients.
+- Unnecessary glassmorphism.
+- Overly bright colours.
+- Huge empty spaces.
+- Generic bootstrap dashboard appearance.
+- Unprofessional cartoon graphics.
+- Repetitive feature cards.
+- Excessive decorative animations.
+
+Use a professional modern font such as Inter with appropriate Sinhala and Tamil fallback fonts.
+
+Make every page look like part of the same premium product.
+
+---
+
+# 4. PUBLIC WEBSITE — ADVERTISING LANDING PAGE
+
+IMPORTANT:
+
+The homepage (`index.html`) MUST be an advertising and conversion-focused landing page.
+
+Do not make the admin dashboard the homepage.
+
+The homepage should communicate the product's value, demonstrate its features and persuade tuition centre owners to register or request a demonstration.
+
+## 4.1 Navigation bar
+
+Create a modern sticky navbar.
+
+Left:
+- SMART CLASS logo.
+- Brand icon.
+- SMART CLASS text.
+
+Navigation links:
+- Home.
+- Features.
+- Solutions.
+- Pricing.
+- How It Works.
+- Resources.
+- Contact.
+
+Right:
+- Language selector.
+- Log In.
+- Get Started button.
+
+Include a mobile hamburger menu.
+
+The navbar should become slightly more compact or gain a subtle background when scrolling.
+
+## 4.2 Hero section
+
+Create an attractive premium hero section.
+
+Suggested headline:
+
+"Your Entire Tuition Business. One Smart Platform."
+
+Supporting text:
+
+"Manage students, automate attendance, collect tuition fees, connect with parents and grow your educational business — all from one powerful platform."
+
+Primary CTA:
+"Start Free Trial"
+
+Secondary CTA:
+"Explore Live Demo"
+
+Add a small trust statement:
+"Built for individual tutors, growing academies and large educational institutions."
+
+Include a high-quality custom SaaS dashboard preview made using HTML and CSS.
+
+The preview should show:
+- Total students.
+- Active classes.
+- Today's attendance.
+- Monthly revenue.
+- Fee collection progress.
+- Recent activity.
+- Attendance chart.
+
+Use realistic fictional demonstration data.
+
+The hero must immediately communicate that this is professional tuition management software.
+
+## 4.3 Trust and capability section
+
+Create a horizontal feature strip highlighting:
+
+- Smart QR Attendance.
+- Automated Fee Management.
+- Parent Notifications.
+- Academic Management.
+- Multi-Branch Support.
+- Online Learning.
+
+Do not fabricate customer counts, awards, testimonials or institution partnerships.
+
+## 4.4 Problem and solution section
+
+Headline:
+
+"Stop Managing Your Tuition Centre With Paperwork."
+
+Explain common problems:
+- Manual attendance registers.
+- Lost or damaged student cards.
+- Untracked tuition fees.
+- Difficult payment follow-ups.
+- Repetitive parent communication.
+- Disorganized examination records.
+- Multiple disconnected applications.
+
+Show how SMART CLASS solves these problems.
+
+Use a modern before-and-after design.
+
+## 4.5 Main product features section
+
+Create a premium feature grid.
+
+Each feature must have:
+- Unique icon.
+- Clear title.
+- Short description.
+- Relevant product screenshot/mockup.
+- Explore Feature link.
+
+Include:
+
+1. Smart QR Attendance.
+2. Barcode and RFID Attendance.
+3. Student Identity Cards.
+4. Automated Fee Collection.
+5. POS and Thermal Receipts.
+6. Financial Management.
+7. Lecturer Commission Management.
+8. Parent SMS and WhatsApp Alerts.
+9. Student Profile Management.
+10. Examination and Assessment System.
+11. Online MCQ Examinations.
+12. Learning Management System.
+13. Video Lesson Library.
+14. Assignment Management.
+15. Zoom and Google Meet Integration.
+16. Multi-Branch Management.
+17. Hall and Timetable Management.
+18. Public Institute Website Builder.
+19. Parent and Student Portal.
+20. Advanced Analytics and Reports.
+
+## 4.6 Smart attendance showcase
+
+Give this feature a dedicated, visually impressive section.
+
+Headline:
+
+"Attendance Made Smarter. Just Scan and Go."
+
+Demonstrate this workflow:
+
+1. Student presents a smart card.
+2. Staff scans the card using a phone or reader.
+3. System identifies the student and photo.
+4. System checks the applicable class and session.
+5. Attendance is recorded.
+6. Parent notification is triggered if enabled.
+
+Show an attendance scanner interface with:
+- Student photo.
+- Student ID.
+- Student name.
+- Class.
+- Attendance result.
+- Payment status.
+- Live attendance count.
+
+Support QR, barcode and compatible RFID/NFC integrations.
+
+## 4.7 Fee management showcase
+
+Headline:
+
+"Know Every Payment. Never Lose Track."
+
+Show:
+- Monthly payment management.
+- Admission fees.
+- One-time fees.
+- Partial payments.
+- Discounts.
+- Overdue payments.
+- Payment history.
+- Receipts.
+- Cash collection.
+- Financial analytics.
+
+Create a realistic payment dashboard mockup.
+
+## 4.8 Parent communication showcase
+
+Headline:
+
+"Keep Parents Connected. Automatically."
+
+Display sample SMS and WhatsApp notification mockups for:
+- Student arrival.
+- Payment confirmations.
+- Fee reminders.
+- Class cancellations.
+- Examination results.
+- New learning materials.
+
+Clearly identify messages as examples.
+
+## 4.9 Academic and LMS showcase
+
+Headline:
+
+"Beyond Attendance. Build Better Learning Experiences."
+
+Show examination management, automated MCQ marking, performance analytics, online materials and video learning.
+
+## 4.10 Audience / solutions section
+
+Create separate solution cards for:
+
+- Individual Tutors.
+- Small Tuition Classes.
+- Growing Tuition Academies.
+- Large Multi-Teacher Institutes.
+- Multi-Branch Educational Institutions.
+
+Explain why SMART CLASS suits each category.
+
+## 4.11 How it works
+
+Present a four-step onboarding process:
+
+1. Register your tuition centre.
+2. Set up classes and student records.
+3. Generate student cards.
+4. Start managing attendance, payments and communication.
+
+## 4.12 Pricing section
+
+Create a modern subscription pricing comparison.
+
+Plans:
+
+STARTER:
+- Individual tutors.
+- Basic student management.
+- QR attendance.
+- Payment tracking.
+- Basic reports.
+
+PROFESSIONAL:
+- Growing tuition centres.
+- Advanced attendance.
+- Multiple staff.
+- Parent notifications.
+- Financial reports.
+- Student cards.
+
+ENTERPRISE:
+- Large institutions.
+- Multiple branches.
+- Advanced accounting.
+- Lecturer commissions.
+- LMS.
+- Advanced reporting.
+- Dedicated support options.
+
+Pricing must be configurable.
+
+Do not invent confirmed commercial prices. Use editable sample placeholders or "Contact for pricing."
+
+Include Monthly / Yearly billing selection.
+
+Clearly show what is included in every plan.
+
+## 4.13 Hardware section
+
+Headline:
+
+"Works With the Technology You Already Have."
+
+Show:
+- Smartphone camera.
+- QR cards.
+- Barcode scanners.
+- Compatible RFID readers.
+- NFC cards.
+- Thermal printers.
+- Desktop computers.
+- Tablets.
+
+Explain that smartphone QR scanning is the default and special hardware is optional.
+
+## 4.14 Testimonials
+
+Create an attractive testimonial section with clearly labelled placeholder content.
+
+Never present invented people, real businesses or fake customer statements as genuine testimonials.
+
+## 4.15 FAQ
+
+Include:
+- Does SMART CLASS work on phones?
+- Do I need an RFID reader?
+- Can I use my existing student records?
+- Can I manage multiple classes?
+- Can I manage multiple branches?
+- Can parents receive notifications?
+- Does it support monthly and one-time payments?
+- Can teachers access their own classes?
+- Can I print student cards?
+- Can I export reports?
+- Is student information private?
+- Can I cancel a subscription?
+
+Use expandable accordion components.
+
+## 4.16 Final CTA section
+
+Headline:
+
+"Your Tuition Centre Deserves a Smarter System."
+
+Text:
+
+"Start managing your classes, students, payments and communication from one place."
+
+Buttons:
+- Create Your Account.
+- Request a Demo.
+
+## 4.17 Footer
+
+Include:
+- Logo and description.
+- Product links.
+- Solutions.
+- Pricing.
+- Resources.
+- Support.
+- Contact.
+- Privacy Policy.
+- Terms and Conditions.
+- Social links.
+- Copyright information.
+
+---
+
+# 5. PUBLIC WEBSITE PAGES
+
+Create complete individual HTML pages:
+
+- index.html
+- features.html
+- solutions.html
+- pricing.html
+- how-it-works.html
+- about.html
+- contact.html
+- faq.html
+- privacy.html
+- terms.html
+- login.html
+- register.html
+- request-demo.html
+
+All pages must share the same header and footer design.
+
+Create clear working internal navigation between all pages.
+
+---
+
+# 6. AUTHENTICATION AND REGISTRATION
+
+Create professional login, registration and onboarding interfaces.
+
+### Login
+
+Fields:
+- Email.
+- Password.
+- Remember me.
+- Forgot password.
+
+Include:
+- Show/hide password.
+- Validation.
+- Error handling.
+- Loading state.
+- Demo login mode.
+
+### Tuition centre registration
+
+Fields:
+- Centre name.
+- Owner's full name.
+- Email.
+- Phone number.
+- Province.
+- District.
+- Address.
+- Preferred subscription plan.
+- Terms acceptance.
+
+Registration process:
+1. Submit centre details.
+2. Validate details.
+3. Create a demonstration application record.
+4. Show application received status.
+5. Display pending approval information.
+
+### Onboarding wizard
+
+After successful demonstration registration, guide the owner through:
+
+1. Centre profile.
+2. Branding.
+3. Branch creation.
+4. Class setup.
+5. Teacher registration.
+6. Student import.
+7. Payment configuration.
+8. Student card generation.
+
+Use a step indicator and save demonstration progress.
+
+---
+
+# 7. PLATFORM OWNER DASHBOARD
+
+Create an entirely separate platform administration interface.
+
+Route: `/platform/`
+
+Design a premium enterprise dashboard.
+
+Sidebar:
+
+- Overview.
+- Tuition Centres.
+- Registration Requests.
+- Subscriptions.
+- Plans and Pricing.
+- Platform Revenue.
+- Platform Analytics.
+- Administrators.
+- Support Requests.
+- Announcements.
+- Notification Monitoring.
+- Storage Usage.
+- API Monitoring.
+- Audit Logs.
+- Security Settings.
+- Platform Settings.
+
+Overview statistics:
+- Total centres.
+- Active centres.
+- Trial centres.
+- Suspended centres.
+- Total students.
+- Total teachers.
+- Monthly recurring revenue.
+- Subscription renewals.
+
+Include:
+- Revenue charts.
+- Centre growth charts.
+- New registration lists.
+- Recent platform activities.
+- Subscription expiry warnings.
+
+Centre management:
+- View centre.
+- Approve.
+- Reject.
+- Suspend.
+- Reactivate.
+- Change subscription.
+- Configure limitations.
+- Manage account status.
+
+Subscription plan management must support editable:
+- Monthly pricing.
+- Annual pricing.
+- Trial duration.
+- Student limits.
+- Teacher limits.
+- Class limits.
+- Branch limits.
+- Storage limits.
+- Feature permissions.
+
+---
+
+# 8. TUITION CENTRE MANAGEMENT DASHBOARD
+
+Route: `/dashboard/`
+
+This is the main working environment for institution owners.
+
+Create a professional dashboard with a collapsible left sidebar and top navigation.
+
+### Sidebar sections
+
+OVERVIEW
+- Dashboard.
+
+MANAGEMENT
+- Students.
+- Student Cards.
+- Teachers.
+- Staff.
+- Classes.
+- Subjects.
+- Branches.
+- Halls.
+- Timetables.
+
+ATTENDANCE
+- Live Scanner.
+- Attendance Records.
+- Attendance Sessions.
+- Absence Reports.
+- Attendance Analytics.
+
+FINANCE
+- Fee Plans.
+- Invoices.
+- Payments.
+- POS Counter.
+- Cash Register.
+- Discounts.
+- Refunds.
+- Expenses.
+- Lecturer Payments.
+- Financial Reports.
+
+ACADEMICS
+- Examinations.
+- MCQ Exams.
+- Question Banks.
+- Results.
+- Report Cards.
+- Assignments.
+- Learning Materials.
+- Video Library.
+
+COMMUNICATION
+- SMS.
+- WhatsApp.
+- Announcements.
+- Notification Templates.
+- Delivery Logs.
+
+ONLINE LEARNING
+- Online Classes.
+- Zoom / Meet Links.
+- Recorded Lessons.
+
+BUSINESS
+- Public Website.
+- Enquiries.
+- Student Admissions.
+- Analytics.
+
+SETTINGS
+- Centre Profile.
+- Branding.
+- User Management.
+- Roles and Permissions.
+- Notification Settings.
+- Subscription.
+- Billing.
+- Integrations.
+
+### Main dashboard
+
+Show:
+- Total students.
+- Active classes.
+- Teachers.
+- Today's attendance.
+- Monthly fee collections.
+- Outstanding payments.
+- Recent payments.
+- Attendance trend graph.
+- Revenue graph.
+- Upcoming classes.
+- Recent activities.
+
+Use realistic fictional Sri Lankan data and LKR formatting.
+
+---
+
+# 9. STUDENT MANAGEMENT
+
+Build a complete student administration interface.
+
+Features:
+- Add student.
+- Edit student.
+- View profile.
+- Delete or deactivate with confirmation.
+- Search.
+- Filters.
+- Pagination.
+- Bulk import.
+- Export.
+- Student class enrollment.
+- Student transfers.
+
+Student fields:
+- Student ID.
+- Name.
+- Photograph.
+- Grade.
+- School.
+- Contact details.
+- Parent details.
+- Enrolled classes.
+- Registration date.
+- Status.
+
+Student profile must include tabs:
+
+- Overview.
+- Classes.
+- Attendance.
+- Payments.
+- Receipts.
+- Assessments.
+- Learning Materials.
+- Notifications.
+- Activity History.
+
+Use tabs with functional interactions.
+
+---
+
+# 10. SMART CARD DESIGNER
+
+Create a complete student card management interface.
+
+Features:
+- Generate unique student QR identifiers.
+- Student photo.
+- Centre logo.
+- Student name.
+- Student number.
+- Class information.
+- Custom card colours.
+- Custom card templates.
+- Bulk card generation.
+- Print preview.
+- Browser print support.
+- Lost card replacement.
+- Card activation/deactivation.
+
+Create a professional PVC card mockup.
+
+The QR identity must use a secure random identifier rather than encoding private student data directly.
+
+---
+
+# 11. ATTENDANCE SCANNER
+
+Create a full-screen dedicated scanner page.
+
+Interface:
+- Camera scanning region.
+- Class selection.
+- Session selection.
+- Student identity panel.
+- Photo verification.
+- Attendance result.
+- Payment status.
+- Scan count.
+- Recent scans.
+- Manual student lookup.
+- Error and duplicate alerts.
+
+Where supported, allow camera access through the browser's secure camera API.
+
+Provide a manual student-ID input as a fallback.
+
+Keep the QR reader replaceable with a proper decoding library or hardware adapter.
+
+Provide a simulated scanner mode for demonstration purposes, clearly labelled as simulation.
+
+Support separate scan events and prevent duplicate attendance records.
+
+Do not automatically refuse attendance because a student has unpaid fees.
+
+---
+
+# 12. FINANCIAL MANAGEMENT
+
+Create a complete tuition financial dashboard.
+
+Sections:
+- Payment overview.
+- Fee plans.
+- Monthly invoices.
+- One-time invoices.
+- Admission fees.
+- Partial payments.
+- Advance payments.
+- Discounts.
+- Outstanding payments.
+- Refund management.
+- Receipt generation.
+- Payment history.
+- Cash management.
+- Financial reconciliation.
+
+Include a demonstration POS screen.
+
+POS requirements:
+- Search student.
+- Select fee.
+- Display outstanding balance.
+- Record a demonstration payment.
+- Generate receipt preview.
+- Print receipt.
+- Show transaction history.
+
+Support receipt layouts for:
+- 58mm thermal paper.
+- 80mm thermal paper.
+- A4 PDF-style printing.
+
+Do not claim payments have been processed by an actual gateway in demo mode.
+
+---
+
+# 13. TEACHER AND STAFF DASHBOARDS
+
+Create a teacher interface with restricted permissions.
+
+Teacher pages:
+- Dashboard.
+- My Classes.
+- My Students.
+- Attendance.
+- Timetable.
+- Examinations.
+- Results.
+- Assignments.
+- Learning Materials.
+- Online Classes.
+- Announcements.
+
+Staff interfaces:
+- Receptionist.
+- Attendance Assistant.
+- Cashier.
+- Branch Manager.
+
+Each role must see only the modules allowed by its assigned permissions.
+
+Build a permission-management interface.
+
+---
+
+# 14. STUDENT AND PARENT PORTAL
+
+Route: `/portal/`
+
+Create a modern mobile-first portal.
+
+Student pages:
+- My Dashboard.
+- My Digital ID.
+- My Classes.
+- Timetable.
+- Attendance.
+- Payments.
+- Receipts.
+- Examination Results.
+- Learning Materials.
+- Assignments.
+- Online Classes.
+- Notifications.
+
+Parent pages:
+- Children.
+- Attendance.
+- Payment History.
+- Outstanding Fees.
+- Examination Results.
+- Class Schedules.
+- Announcements.
+- Receipts.
+
+Support a parent account linked to multiple children.
+
+Use clear privacy boundaries between students and parents.
+
+---
+
+# 15. EXAMINATION AND LMS MODULES
+
+Build interfaces for:
+
+### Examination management
+- Create examinations.
+- Create MCQ question banks.
+- Add questions.
+- Configure marks.
+- Configure examination duration.
+- Configure negative marking.
+- Create examination schedules.
+- Enter marks.
+- Bulk mark entry.
+- Automated MCQ result calculations in demo mode.
+- Rankings.
+- Reports.
+
+### Learning Management System
+- Upload materials.
+- Organize lessons.
+- Create video libraries.
+- Share PDFs.
+- Manage assignments.
+- Set deadlines.
+- Collect submissions.
+- Display progress.
+- Manage access rights.
+
+---
+
+# 16. BRANCH, HALL AND TIMETABLE MANAGEMENT
+
+Create:
+- Branch registration.
+- Branch dashboards.
+- Hall management.
+- Hall capacity.
+- Room reservations.
+- Class schedules.
+- Teacher assignments.
+- Recurring classes.
+- Extra sessions.
+- Timetable conflict warnings.
+- Branch-wise attendance.
+- Branch-wise financial reports.
+
+Allow one institution to share selected teachers and students across authorized branches.
+
+---
+
+# 17. NOTIFICATION MANAGEMENT
+
+Build an advanced notification centre.
+
+Channels:
+- SMS.
+- WhatsApp.
+- Email.
+- In-app notifications.
+
+Features:
+- Notification templates.
+- Sinhala/English/Tamil templates.
+- Bulk announcements.
+- Scheduled messages.
+- Class-specific notifications.
+- Parent notifications.
+- Payment reminders.
+- Attendance notifications.
+- Delivery history.
+- Failed-message monitoring.
+
+Provide clearly labelled demo delivery simulation.
+
+Do not use fake messages to imply that an actual SMS or WhatsApp message was delivered.
+
+---
+
+# 18. ADVANCED ANALYTICS
+
+Create visually impressive analytics interfaces.
+
+Financial:
+- Daily collections.
+- Monthly collections.
+- Annual collections.
+- Outstanding balances.
+- Collection trends.
+- Branch comparisons.
+- Lecturer settlements.
+
+Student:
+- New registrations.
+- Student retention.
+- Class popularity.
+- Attendance trends.
+- Student growth.
+
+Academic:
+- Examination averages.
+- Class rankings.
+- Subject performance.
+- Student improvement.
+
+Use HTML, CSS, SVG or Canvas for charts. Do not rely on a chart framework.
+
+Provide date filters and downloadable CSV reports where applicable.
+
+---
+
+# 19. PUBLIC INSTITUTE WEBSITE BUILDER
+
+Allow individual tuition centres to create their own public mini websites.
+
+Features:
+- Institute profile.
+- Logo and branding.
+- Teacher profiles.
+- Subjects.
+- Classes.
+- Public schedules.
+- Contact details.
+- Location.
+- WhatsApp contact.
+- Admission enquiries.
+- Announcements.
+- SEO settings.
+
+Create a preview/editor interface for the website owner.
+
+Use example public URL structures:
+`smartclass.lk/academy/institute-name`
+
+---
+
+# 20. INTERACTION AND FUNCTIONALITY REQUIREMENTS
+
+Every visible interactive control must have a working demonstration behaviour.
+
+Mandatory:
+- Navigation.
+- Links.
+- Forms.
+- Search.
+- Filters.
+- Sorting.
+- Pagination.
+- Modals.
+- Confirmation dialogs.
+- Tabs.
+- Accordions.
+- Dropdown menus.
+- Sidebar collapse.
+- Mobile navigation.
+- Toast notifications.
+- Loading states.
+- Empty states.
+- Validation errors.
+- Success states.
+- Table actions.
+- Profile editing.
+- Demonstration CRUD operations.
+
+Create a centralized JavaScript data service.
+
+Use localStorage only for non-sensitive demonstration data.
+
+Build an API service abstraction so that mock operations can later be replaced with real backend requests.
+
+Do not store real credentials, sensitive student details or payment secrets in browser storage.
+
+---
+
+# 21. RESPONSIVE DESIGN REQUIREMENTS
+
+The entire website must work on:
+
+- 360px mobile screens.
+- 390px mobile screens.
+- 768px tablets.
+- 1024px laptops.
+- 1366px desktops.
+- 1920px wide displays.
+
+Ensure:
+- Responsive navbar.
+- Adaptive dashboard sidebar.
+- Mobile-friendly data tables.
+- Mobile card layouts.
+- Touch-friendly buttons.
+- Responsive charts.
+- No horizontal overflow.
+- Readable forms.
+- Proper modal positioning.
+
+The scanning interface must work on supported smartphones.
+
+---
+
+# 22. ACCESSIBILITY AND CODE QUALITY
+
+Mandatory:
+- Semantic HTML5.
+- Accessible navigation.
+- Keyboard navigation.
+- Visible focus states.
+- Form labels.
+- Accessible modal behaviour.
+- Meaningful alt attributes.
+- Proper contrast.
+- Responsive typography.
+- Reduced-motion support.
+- Organized CSS.
+- Reusable JavaScript modules.
+- No duplicate element IDs.
+- No broken links.
+- No console errors.
+- No missing assets.
+
+Do not create non-functional buttons just for visual appearance.
+
+Do not use fake data without identifying it as demonstration data.
+
+---
+
+# 23. PROJECT FILE STRUCTURE
+
+Generate an organized multi-page project.
+
+Suggested structure:
+
+SMART-CLASS/
+│
+├── index.html
+├── features.html
+├── solutions.html
+├── pricing.html
+├── how-it-works.html
+├── about.html
+├── contact.html
+├── faq.html
+├── privacy.html
+├── terms.html
+├── login.html
+├── register.html
+├── request-demo.html
+│
+├── platform/
+│   ├── dashboard.html
+│   ├── centres.html
+│   ├── subscriptions.html
+│   ├── plans.html
+│   ├── analytics.html
+│   ├── announcements.html
+│   └── settings.html
+│
+├── app/
+│   ├── dashboard.html
+│   ├── students.html
+│   ├── student-profile.html
+│   ├── cards.html
+│   ├── scanner.html
+│   ├── attendance.html
+│   ├── classes.html
+│   ├── teachers.html
+│   ├── staff.html
+│   ├── branches.html
+│   ├── halls.html
+│   ├── timetable.html
+│   ├── fees.html
+│   ├── invoices.html
+│   ├── payments.html
+│   ├── pos.html
+│   ├── receipts.html
+│   ├── expenses.html
+│   ├── lecturer-payouts.html
+│   ├── examinations.html
+│   ├── results.html
+│   ├── question-bank.html
+│   ├── materials.html
+│   ├── assignments.html
+│   ├── online-classes.html
+│   ├── notifications.html
+│   ├── analytics.html
+│   ├── website-builder.html
+│   └── settings.html
+│
+├── teacher/
+│   ├── dashboard.html
+│   ├── classes.html
+│   ├── attendance.html
+│   ├── exams.html
+│   └── materials.html
+│
+├── portal/
+│   ├── dashboard.html
+│   ├── children.html
+│   ├── attendance.html
+│   ├── payments.html
+│   ├── results.html
+│   ├── materials.html
+│   └── notifications.html
+│
+├── assets/
+│   ├── css/
+│   │   ├── global.css
+│   │   ├── landing.css
+│   │   ├── auth.css
+│   │   ├── dashboard.css
+│   │   ├── components.css
+│   │   └── responsive.css
+│   │
+│   ├── js/
+│   │   ├── app.js
+│   │   ├── navigation.js
+│   │   ├── auth.js
+│   │   ├── data-service.js
+│   │   ├── demo-data.js
+│   │   ├── students.js
+│   │   ├── attendance.js
+│   │   ├── payments.js
+│   │   ├── notifications.js
+│   │   ├── analytics.js
+│   │   └── translations.js
+│   │
+│   └── images/
+│
+└── README.md
+
+You may add necessary files, but maintain this HTML-first structure.
+
+If a page is not implemented, do not leave a broken link or a blank placeholder.
+
+---
+
+# 24. DEMONSTRATION DATA
+
+Use realistic fictional sample data.
+
+Examples:
+
+Centre:
+Smart Academy - Colombo.
+
+Students:
+Use fictional names and IDs.
+
+Classes:
+- Grade 10 Mathematics.
+- Grade 11 Science.
+- Advanced Level ICT.
+- English Language.
+
+Teachers:
+Use fictional names.
+
+Sample fees:
+- Rs. 1,500.
+- Rs. 2,000.
+- Rs. 2,500.
+
+Show:
+- Paid students.
+- Pending students.
+- Partial payments.
+- Attendance records.
+- Recent notifications.
+- Monthly collection summaries.
+
+Every demonstration record must be clearly identified as fictional or sample data.
+
+---
+
+# 25. SEO AND MARKETING OPTIMIZATION
+
+The public website must be optimized for Sri Lankan search traffic.
+
+Target topics:
+- Tuition management system Sri Lanka.
+- Tuition class attendance system.
+- Student QR card system.
+- Tuition fee management software.
+- Student attendance software.
+- Tuition class management software.
+
+Include:
+- Proper page titles.
+- Meta descriptions.
+- Semantic heading structure.
+- Open Graph metadata.
+- Search-engine-friendly URLs where hosting supports them.
+- Descriptive image alt text.
+- Fast-loading assets.
+- Sitemap-ready page structure.
+
+Write natural and persuasive sales copy, not keyword-stuffed content.
+
+---
+
+# 26. FINAL DEVELOPMENT INSTRUCTIONS
+
+Do not stop after creating the homepage.
+
+Do not deliver only a design concept.
+
+Do not create a generic dashboard.
+
+Do not create only a few HTML snippets.
+
+Build the entire described multi-page HTML website.
+
+All primary pages must have complete layouts, shared navigation, consistent styling and meaningful working interactions.
+
+Prioritize the following quality order:
+
+1. Excellent advertising homepage.
+2. Consistent premium design system.
+3. Complete dashboard interfaces.
+4. Student, attendance and payment workflows.
+5. Parent and teacher portals.
+6. Academic and LMS interfaces.
+7. Responsive behaviour.
+8. Clean code and API integration readiness.
+
+Before finishing:
+- Check all internal links.
+- Check every navigation item.
+- Check mobile responsiveness.
+- Check forms.
+- Check sample CRUD actions.
+- Check browser console errors.
+- Check all major pages.
+- Confirm that no React or framework code has been introduced.
+
+## FINAL EXPECTATION
+
+Deliver SMART CLASS as a complete, polished, enterprise-quality, HTML-first SaaS website.
+
+The homepage must sell the product.
+
+The dashboards must demonstrate the product.
+
+The interactive interfaces must make the product feel like a real, usable tuition management platform.
+
+**SMART CLASS — One Platform. Complete Tuition Management.**
