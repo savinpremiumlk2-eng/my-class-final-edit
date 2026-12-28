@@ -2,6 +2,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
 import {
   browserLocalPersistence,
+  browserPopupRedirectResolver,
   browserSessionPersistence,
   getAuth,
   GoogleAuthProvider,
@@ -33,7 +34,10 @@ function createAuthInstance(): Auth {
     ? [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence]
     : [browserSessionPersistence];
   try {
-    return initializeAuth(app, { persistence: initialPersistence });
+    return initializeAuth(app, {
+      persistence: initialPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
   } catch {
     return getAuth(app);
   }

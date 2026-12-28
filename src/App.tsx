@@ -17,6 +17,7 @@ import { AccountHoldScreen } from './components/ui/AccountHoldScreen';
 import { ToastHost } from './components/ui/SharedUI';
 import { CrystalLanguageModal } from './components/ui/ThemeLangControls';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { detectUserRoleFromCredentials } from './utils/logic';
 
 const SessionLoadingGate: React.FC = () => (
   <div className="min-h-screen theme-canvas flex items-center justify-center p-6">
@@ -81,8 +82,26 @@ const AppRouter: React.FC = () => {
           {area === 'public' && <PublicSite />}
           {area === 'auth' && <AuthView />}
           {area === 'staff-login' && <AuthView />}
-          {area === 'onboarding' && (firebaseUser ? <OnboardingWizard /> : <AuthView />)}
-          {area === 'dashboard' && (firebaseUser ? <OwnerDashboard /> : <AuthView />)}
+          {area === 'onboarding' &&
+            (firebaseUser ? (
+              detectUserRoleFromCredentials(firebaseUser.email || '') === 'platform_owner' ? (
+                <PlatformOwnerPortal />
+              ) : (
+                <OnboardingWizard />
+              )
+            ) : (
+              <AuthView />
+            ))}
+          {area === 'dashboard' &&
+            (firebaseUser ? (
+              detectUserRoleFromCredentials(firebaseUser.email || '') === 'platform_owner' ? (
+                <PlatformOwnerPortal />
+              ) : (
+                <OwnerDashboard />
+              )
+            ) : (
+              <AuthView />
+            ))}
           {area === 'manager' &&
             (staffSessionToken && staffAccount?.role === 'manager' ? <ManagerDashboard /> : <AuthView />)}
           {area === 'card-marker' &&

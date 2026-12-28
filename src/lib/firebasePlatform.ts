@@ -44,7 +44,7 @@ import { toFirestoreDocId } from '../utils/primaryKeys';
 export const DEFAULT_PLATFORM_SUPPORT: PlatformSupportConfig = {
   phone: '+94 71 888 2359',
   whatsapp: '+94 71 888 2359',
-  email: 'savinnekshadewasingha@gmail.com',
+  email: 'savin@owner.com',
   note: 'Contact the MyClass Platform Owner with your Institute Name and Reference Code to complete payment and activate your account.',
 };
 
@@ -420,7 +420,7 @@ export async function loadAdminPlatformSnapshotCloud(retriedAfterRefresh = false
       rulesMissing: true,
       authMissing: true,
       errorMessage:
-        'You are signed in with OTP/password only. Connect your verified Platform Owner Google account below to sync institutions, receipts, and settings from Firestore.',
+        'Sign out and sign back in with savin@owner.com and your password to connect directly to Firestore (no Google popup needed).',
     };
   }
 
@@ -560,10 +560,12 @@ export async function loadAdminPlatformSnapshotCloud(retriedAfterRefresh = false
   let errorMessage: string | undefined;
   if (rulesMissing) {
     const isExpectedAdmin = currentEmail.trim().toLowerCase() === DEFAULT_PLATFORM_SUPPORT.email.toLowerCase();
-    if (!activeUser.emailVerified) {
-      errorMessage = `Signed in as ${currentEmail || currentUid}, but this email is not verified. Sign in with your verified Google Admin account.`;
+    if (!activeUser.emailVerified && isExpectedAdmin) {
+      errorMessage = `Signed in as ${currentEmail} (UID: ${currentUid}). Add document /admins/${currentUid} in Firebase Console → Firestore and publish the updated firestore.rules on project "eng-lms" to unlock live data forever.`;
+    } else if (!activeUser.emailVerified) {
+      errorMessage = `Signed in as ${currentEmail || currentUid}, but this email is not verified. Add /admins/${currentUid} in Firestore or sign in as ${DEFAULT_PLATFORM_SUPPORT.email}.`;
     } else if (!isExpectedAdmin) {
-      errorMessage = `Signed in as ${currentEmail} — Firestore rules denied [${deniedCollections.join(', ')}]. Switch to your authorized Platform Owner Google account (${DEFAULT_PLATFORM_SUPPORT.email}) OR create doc /admins/${currentUid} in Firebase Console.`;
+      errorMessage = `Signed in as ${currentEmail} — Firestore rules denied [${deniedCollections.join(', ')}]. Sign in as ${DEFAULT_PLATFORM_SUPPORT.email} OR create doc /admins/${currentUid} in Firebase Console.`;
     } else {
       errorMessage = `Signed in as ${currentEmail}, but Firestore denied [${deniedCollections.join(', ')}]. Confirm the updated firestore.rules are published on project "eng-lms" (Database: default).`;
     }

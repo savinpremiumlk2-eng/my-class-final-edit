@@ -258,42 +258,10 @@ export const AuthView: React.FC = () => {
 
       const isEmail = validateEmail(idInput);
 
-      // 1. Secretly check if Platform Owner credentials (only for matching owner identifiers)
+      // 1. Platform Owner login via Firebase Email/Password (single login, live Firestore access)
       if (detected === 'platform_owner') {
-        try {
-          const credRes = await fetch('/api/owner/verify-credentials', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              username: idInput,
-              password,
-            }),
-          });
-          if (credRes.ok) {
-            const credData = (await credRes.json()) as { step1Token?: string };
-            if (credData.step1Token) {
-              setOwnerStep1Token(credData.step1Token);
-              setIsOwnerOtp(true);
-              void sendOwnerOtp(credData.step1Token, recaptchaMode);
-              return;
-            }
-          } else if (!isEmail) {
-            const errData = (await credRes.json().catch(() => ({}))) as { error?: string };
-            setError(tr(errData.error || 'Invalid platform owner username or password.'));
-            return;
-          }
-        } catch {
-          if (!isEmail) {
-            setError(tr('Could not connect to Platform Owner authentication service.'));
-            return;
-          }
-        }
-
-        // Non-email platform owner identifiers never fall through to tuition center auth
-        if (!isEmail) {
-          setError(tr('Invalid platform owner credentials.'));
-          return;
-        }
+        await signInWithEmail(idInput, password, remember);
+        return;
       }
 
       // 2. Secretly check Teacher / Manager / Card Marker staff credentials (usernames never contain @)
@@ -371,6 +339,10 @@ export const AuthView: React.FC = () => {
       !reg.terms
     ) {
       setError('Complete all required fields, set a password (min 6 chars), provide a valid Sri Lankan phone, and accept the terms.');
+      return;
+    }
+    if (detectUserRoleFromCredentials(reg.email) === 'platform_owner') {
+      setError('This email address is reserved for the Platform Owner.');
       return;
     }
     setError('');
@@ -525,7 +497,10 @@ export const AuthView: React.FC = () => {
                   {staffAccount?.displayName || firebaseUser?.email || tr('Active session')}
                 </p>
               </div>
-              {firebaseUser && !firebaseUser.emailVerified && !staffSessionToken && (
+              {firebaseUser &&
+                !firebaseUser.emailVerified &&
+                !staffSessionToken &&
+                detectUserRoleFromCredentials(firebaseUser.email || '') !== 'platform_owner' && (
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-left space-y-2">
                   <div className="flex items-start gap-2 text-xs text-amber-900">
                     <MailCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
@@ -561,7 +536,10 @@ export const AuthView: React.FC = () => {
                             ? 'manager'
                             : 'teacher',
                       );
-                    } else if (ownerSessionToken && !firebaseUser) {
+                    } else if (
+                      ownerSessionToken ||
+                      detectUserRoleFromCredentials(firebaseUser?.email || '') === 'platform_owner'
+                    ) {
                       setArea('platform-owner');
                     } else {
                       setArea('dashboard');

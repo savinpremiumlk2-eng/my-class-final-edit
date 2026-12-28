@@ -278,6 +278,7 @@ interface OtpSessionEntry {
 interface OwnerSessionEntry {
   username: string;
   expiresAt: number;
+  credentialVersion?: number;
 }
 
 const OWNER_SESSIONS_FILE = 'system_owner_sessions' as const;
@@ -382,14 +383,17 @@ function readVault(): OwnerVaultRecord | null {
   return null;
 }
 
-const DEFAULT_OWNER_USERNAME = 'Savin@321';
-const DEFAULT_OWNER_PASSWORD = 'Savin@123';
+const OWNER_CREDENTIAL_VERSION = 2;
+const DEFAULT_OWNER_USERNAME = 'savin@owner.com';
+const DEFAULT_OWNER_EMAIL = 'savin@owner.com';
 const DEFAULT_OWNER_PHONE = '0718882359';
-const DEFAULT_OWNER_EMAIL = 'savinnekshadewasingha@gmail.com';
+const DEFAULT_OWNER_PASSWORD_SALT = '87dd7b510a4ccb5a2f44b4222809da5f';
+const DEFAULT_OWNER_PASSWORD_HASH =
+  'ee2ee8e3edf1ee938e8f89bff81d7eadf8e4a2812fcc0e87d9a0942af5ed1df3d9bab4a1d6359a67c3d33b11f4fe837ce895001f6467ed6391010d4486e1f002';
 
 function getEnvOwnerConfig(): { username: string; password: string; phoneE164: string } {
   const username = (process.env.PLATFORM_OWNER_USERNAME || DEFAULT_OWNER_USERNAME).trim();
-  const password = process.env.PLATFORM_OWNER_PASSWORD || DEFAULT_OWNER_PASSWORD;
+  const password = process.env.PLATFORM_OWNER_PASSWORD || '';
   const phoneRaw = (process.env.PLATFORM_OWNER_PHONE || DEFAULT_OWNER_PHONE).trim();
   const phoneE164 = normalizeOwnerPhone(phoneRaw) || '+94718882359';
   return { username, password, phoneE164 };
@@ -405,38 +409,34 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+function verifyDefaultOwnerPassword(password: string): boolean {
+  try {
+    const candidate = crypto.scryptSync(password, DEFAULT_OWNER_PASSWORD_SALT, 64);
+    const stored = Buffer.from(DEFAULT_OWNER_PASSWORD_HASH, 'hex');
+    return candidate.length === stored.length && crypto.timingSafeEqual(candidate, stored);
+  } catch {
+    return false;
+  }
+}
+
 function verifyOwnerCredentials(username: string, password: string): { ok: boolean; phoneE164?: string; resolvedUsername?: string } {
   const envCfg = getEnvOwnerConfig();
   const cleanInputUser = username.trim().toLowerCase();
   const configuredUser = envCfg.username.toLowerCase();
 
-  // Accept primary username, owner email, phone, or standard owner aliases
-  const userOk =
-    cleanInputUser === configuredUser ||
-    cleanInputUser === 'savin@321' ||
-    cleanInputUser === 'savinnekshadewasingha@gmail.com' ||
-    cleanInputUser === DEFAULT_OWNER_EMAIL.toLowerCase() ||
-    cleanInputUser === '0718882359' ||
-    cleanInputUser === '+94718882359' ||
-    cleanInputUser === 'owner' ||
-    cleanInputUser === 'platform_admin';
-
-  const passOk = timingSafeStringEqual(password, envCfg.password);
-  if (userOk && passOk) {
-    return { ok: true, phoneE164: envCfg.phoneE164, resolvedUsername: envCfg.username };
+  // Only accept the single configured platform owner login (all legacy aliases revoked)
+  const userOk = timingSafeStringEqual(cleanInputUser, configuredUser);
+  if (!userOk) {
+    return { ok: false };
   }
 
-  // Vault fallback if stored
-  const vault = readVault();
-  if (vault) {
-    const vaultUserOk = timingSafeStringEqual(username.trim().toLowerCase(), vault.username.toLowerCase());
-    const candidate = crypto.scryptSync(password, vault.passwordSalt, 64);
-    const stored = Buffer.from(vault.passwordHash, 'hex');
-    const vaultPassOk = candidate.length === stored.length && crypto.timingSafeEqual(candidate, stored);
-    if (vaultUserOk && vaultPassOk) {
-      const phoneE164 = decryptSecret(vault.phoneCipher, vault.phoneIv, vault.phoneTag);
-      return { ok: true, phoneE164, resolvedUsername: vault.username };
-    }
+  // Env var PLATFORM_OWNER_PASSWORD always overrides the built-in scrypt hash
+  const passOk = envCfg.password
+    ? timingSafeStringEqual(password, envCfg.password)
+    : verifyDefaultOwnerPassword(password);
+
+  if (passOk) {
+    return { ok: true, phoneE164: envCfg.phoneE164, resolvedUsername: envCfg.username };
   }
 
   return { ok: false };
@@ -886,11 +886,31 @@ async function hydrateServerStateFromFirestore(): Promise<boolean> {
   staffAccountIdsSnapshot = new Set(staffAccountsCache.map((a) => a.id));
   staffSecurityLogsCache = d.staffSecurityLogs;
   workspacesCache = d.workspaces;
-  ownerVaultCache = d.ownerVault;
+  const envCfg = getEnvOwnerConfig();
+  const expectedOwnerUser = envCfg.username.toLowerCase();
+  ownerVaultCache =
+    d.ownerVault && d.ownerVault.username?.trim().toLowerCase() === expectedOwnerUser ? d.ownerVault : null;
 
   activeOwnerSessions.clear();
-  for (const [k, v] of Object.entries(d.ownerSessions)) activeOwnerSessions.set(k, v);
-  ownerSessionKeysSnapshot = new Set(activeOwnerSessions.keys());
+  let revokedAnyOwnerSession = false;
+  const loadedOwnerKeys = new Set<string>();
+  for (const [k, v] of Object.entries(d.ownerSessions)) {
+    loadedOwnerKeys.add(k);
+    if (
+      v &&
+      v.credentialVersion === OWNER_CREDENTIAL_VERSION &&
+      typeof v.username === 'string' &&
+      v.username.trim().toLowerCase() === expectedOwnerUser
+    ) {
+      activeOwnerSessions.set(k, v);
+    } else {
+      revokedAnyOwnerSession = true;
+    }
+  }
+  ownerSessionKeysSnapshot = loadedOwnerKeys;
+  if (revokedAnyOwnerSession) {
+    saveSessionMap(OWNER_SESSIONS_FILE, activeOwnerSessions);
+  }
 
   activeStaffSessions.clear();
   for (const [k, v] of Object.entries(d.staffSessions)) activeStaffSessions.set(k, v);
@@ -1127,9 +1147,18 @@ function requireOwnerSession(req: AuthenticatedOwnerRequest, res: Response, next
     return;
   }
   const session = activeOwnerSessions.get(payload);
-  if (!session || session.expiresAt < Date.now()) {
-    activeOwnerSessions.delete(payload);
-    res.status(401).json({ error: 'Session expired. Sign in again with password and mobile OTP.' });
+  const expectedOwnerUser = getEnvOwnerConfig().username.toLowerCase();
+  if (
+    !session ||
+    session.expiresAt < Date.now() ||
+    session.credentialVersion !== OWNER_CREDENTIAL_VERSION ||
+    session.username.trim().toLowerCase() !== expectedOwnerUser
+  ) {
+    if (session) {
+      activeOwnerSessions.delete(payload);
+      saveSessionMap(OWNER_SESSIONS_FILE, activeOwnerSessions);
+    }
+    res.status(401).json({ error: 'Session expired or revoked. Please sign in again.' });
     return;
   }
   req.ownerUsername = session.username;
@@ -1416,6 +1445,7 @@ async function startServer(): Promise<void> {
       activeOwnerSessions.set(sessionId, {
         username: otpEntry.username,
         expiresAt,
+        credentialVersion: OWNER_CREDENTIAL_VERSION,
       });
       saveSessionMap(OWNER_SESSIONS_FILE, activeOwnerSessions);
       const store = readPlatformStore();
@@ -1466,6 +1496,7 @@ async function startServer(): Promise<void> {
       activeOwnerSessions.set(sessionId, {
         username: otpEntry.username,
         expiresAt,
+        credentialVersion: OWNER_CREDENTIAL_VERSION,
       });
       saveSessionMap(OWNER_SESSIONS_FILE, activeOwnerSessions);
 
@@ -1511,10 +1542,7 @@ async function startServer(): Promise<void> {
     }
 
     const envCfg = getEnvOwnerConfig();
-    const isOwnerEmail =
-      cleanEmail === 'savinnekshadewasingha@gmail.com' ||
-      cleanEmail === DEFAULT_OWNER_EMAIL.toLowerCase() ||
-      cleanEmail === envCfg.username.toLowerCase();
+    const isOwnerEmail = timingSafeStringEqual(cleanEmail, envCfg.username.toLowerCase());
 
     if (!isOwnerEmail) {
       res.status(403).json({ error: 'Not authorized as platform owner.' });
@@ -1527,6 +1555,7 @@ async function startServer(): Promise<void> {
     activeOwnerSessions.set(sessionId, {
       username: envCfg.username,
       expiresAt,
+      credentialVersion: OWNER_CREDENTIAL_VERSION,
     });
     saveSessionMap(OWNER_SESSIONS_FILE, activeOwnerSessions);
     const store = readPlatformStore();

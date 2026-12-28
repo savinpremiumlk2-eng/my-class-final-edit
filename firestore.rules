@@ -35,9 +35,9 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isEmailVerified() && (
-        authEmailLower() == 'savinnekshadewasingha@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (isEmailVerified() && authEmailLower() == 'savin@owner.com')
       );
     }
 
@@ -304,10 +304,11 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isValidId(userId) && (
-        (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+        (isEmailVerified() && isOwner(userId)) ||
+        isAdmin() ||
         isActiveStaffOf(userId)
       );
-      allow list: if isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if (isEmailVerified() && existing().ownerUid == request.auth.uid) || isAdmin();
       allow create: if isValidId(userId)
         && isEmailVerified()
         && isOwner(userId)
@@ -315,7 +316,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
-        && isEmailVerified()
+        && (isEmailVerified() || isAdmin())
         && isValidUserWorkspace(incoming(), userId)
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
@@ -338,13 +339,15 @@ service cloud.firestore {
         allow get: if isValidId(userId)
           && isValidId(sliceId)
           && (
-            (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+            (isEmailVerified() && isOwner(userId)) ||
+            isAdmin() ||
             isActiveStaffOf(userId)
           )
           && get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == userId;
         allow list: if isValidId(userId)
           && (
-            (isEmailVerified() && (existing().ownerUid == request.auth.uid || isAdmin())) ||
+            (isEmailVerified() && existing().ownerUid == request.auth.uid) ||
+            isAdmin() ||
             isActiveStaffOf(userId)
           )
           && get(/databases/$(database)/documents/users/$(userId)).data.ownerUid == userId;
@@ -376,20 +379,21 @@ service cloud.firestore {
           );
         allow delete: if isValidId(userId)
           && isValidId(sliceId)
-          && isEmailVerified()
-          && (isOwner(userId) || isAdmin());
+          && ((isEmailVerified() && isOwner(userId)) || isAdmin());
       }
 
       // Direct cloud staff login records (NO passwords/hashes ever stored here!)
       match /staffLogins/{accountId} {
         allow get: if isValidId(userId) && isValidId(accountId) && (
-          (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+          (isEmailVerified() && isOwner(userId)) ||
+          isAdmin() ||
           (isActiveStaffOf(userId) && resource != null && resource.data.authUid == request.auth.uid)
         );
-        allow list: if isValidId(userId) && isEmailVerified() && (isOwner(userId) || isAdmin());
-        allow create, delete: if isValidId(userId) && isValidId(accountId) && isEmailVerified() && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && ((isEmailVerified() && isOwner(userId)) || isAdmin());
+        allow create, delete: if isValidId(userId) && isValidId(accountId) && ((isEmailVerified() && isOwner(userId)) || isAdmin());
         allow update: if isValidId(userId) && isValidId(accountId) && (
-          (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+          (isEmailVerified() && isOwner(userId)) ||
+          isAdmin() ||
           (
             isActiveStaffOf(userId)
             && resource != null
@@ -401,9 +405,10 @@ service cloud.firestore {
 
       // Immutable staff security & activity audit log
       match /staffSecurityLogs/{logId} {
-        allow get, list: if isValidId(userId) && isEmailVerified() && (isOwner(userId) || isAdmin());
+        allow get, list: if isValidId(userId) && ((isEmailVerified() && isOwner(userId)) || isAdmin());
         allow create: if isValidId(userId) && isValidId(logId) && (
-          (isEmailVerified() && (isOwner(userId) || isAdmin())) ||
+          (isEmailVerified() && isOwner(userId)) ||
+          isAdmin() ||
           isActiveStaffOf(userId)
         );
         allow update, delete: if false;

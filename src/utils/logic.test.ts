@@ -169,8 +169,13 @@ test('tr translates static keys and dynamic patterns into Sinhala', () => {
 });
 
 test('detectUserRoleFromCredentials accurately identifies roles', () => {
-  assert.equal(detectUserRoleFromCredentials('Savin@321'), 'platform_owner');
-  assert.equal(detectUserRoleFromCredentials('savinnekshadewasingha@gmail.com'), 'platform_owner');
+  assert.equal(detectUserRoleFromCredentials('savin@owner.com'), 'platform_owner');
+  assert.equal(detectUserRoleFromCredentials('Savin@owner.com'), 'platform_owner');
+  assert.notEqual(detectUserRoleFromCredentials('Savin@321'), 'platform_owner');
+  assert.notEqual(detectUserRoleFromCredentials('savinnekshadewasingha@gmail.com'), 'platform_owner');
+  assert.notEqual(detectUserRoleFromCredentials('owner'), 'platform_owner');
+  assert.notEqual(detectUserRoleFromCredentials('platform_admin'), 'platform_owner');
+  assert.notEqual(detectUserRoleFromCredentials('0718882359'), 'platform_owner');
   assert.equal(detectUserRoleFromCredentials('teacher@institute.lk'), 'teacher');
   assert.equal(detectUserRoleFromCredentials('kamal.lecturer@gmail.com'), 'teacher');
   assert.equal(detectUserRoleFromCredentials('cardmarker@institute.lk'), 'card_marker');

@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RecaptchaVerifier, signInWithPopup } from 'firebase/auth';
+import {
+  browserPopupRedirectResolver,
+  RecaptchaVerifier,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+} from 'firebase/auth';
 import {
   Activity,
   AlertTriangle,
@@ -118,6 +124,8 @@ export const PlatformOwnerPortal: React.FC = () => {
   // Persisted only when "Keep me signed in on this device" is enabled
   const sessionToken = ownerSessionToken;
   const setSessionToken = setOwnerSessionToken;
+  const isFirebaseOwnerSignedIn = (firebaseUser?.email || '').trim().toLowerCase() === 'savin@owner.com';
+  const isPortalAuthenticated = Boolean(sessionToken || isFirebaseOwnerSignedIn);
   const [ownerUsername, setOwnerUsername] = useState<string>('');
   const [authStep, setAuthStep] = useState<'credentials' | 'otp'>('credentials');
 
@@ -310,7 +318,7 @@ export const PlatformOwnerPortal: React.FC = () => {
           const statusMessage = serverOk
             ? 'Showing live server-synced data. Link your verified Platform Owner Google account to edit institutions, plans, and receipts directly in Firestore.'
             : missingRole
-              ? `Server service account cannot access Firestore yet (missing ${missingRole}). Click "Link Google Admin" below and sign in with your verified Platform Owner Google account (savinnekshadewasingha@gmail.com) to load and manage all Firestore data.`
+              ? `Server service account cannot access Firestore yet (missing ${missingRole}). Click "Link Google Admin" below and sign in with your verified Platform Owner Google account (savin@owner.com) to load and manage all Firestore data.`
               : serverErr
                 ? `Server Firestore check reported: ${serverErr}. Click "Link Google Admin" below to sync directly via your verified Google account.`
                 : snapshot.errorMessage;
@@ -372,8 +380,29 @@ export const PlatformOwnerPortal: React.FC = () => {
       }
       try {
         await applyAuthPersistence(keepSignedIn);
-        const cred = await signInWithPopup(auth, googleProvider);
+        const cred = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
+
+        // When already signed in as Platform Owner (savin@owner.com + password),
+        // linking a Google account connects Firestore access via either savin@owner.com or /admins/{uid}.
+        if (!isLoginScreen && sessionToken) {
+          const snapshot = await loadAdminPlatformSnapshotCloud();
+          applySnapshot(snapshot);
+          setOwnerUsername((prev) => prev || cred.user.email || 'Platform Owner');
+          if (!snapshot.rulesMissing) {
+            setGoogleLinkError('');
+            pushToast(`Connected ${cred.user.email || 'Admin Google account'} — live Firestore synced.`, 'success');
+          } else {
+            const msg =
+              snapshot.errorMessage ||
+              `Connected ${cred.user.email || 'Google account'}, but Firestore denied access. Add doc /admins/${cred.user.uid} in Firebase Console and publish firestore.rules.`;
+            setGoogleLinkError(msg);
+            pushToast(msg, 'warning');
+          }
+          return;
+        }
+
         const idToken = await cred.user.getIdToken(true);
+
         const verifyRes = await fetch('/api/owner/google-session', {
           method: 'POST',
           headers: {
@@ -391,9 +420,9 @@ export const PlatformOwnerPortal: React.FC = () => {
           const emailLabel = cred.user.email || 'selected Google account';
           const msg =
             verifyData.error === 'Not authorized as platform owner.'
-              ? `${emailLabel} is not authorized as Platform Owner. Sign in with savinnekshadewasingha@gmail.com.`
+              ? `${emailLabel} is not authorized as Platform Owner. Sign in with savin@owner.com.`
               : verifyData.error ||
-                `${emailLabel} is not authorized as Platform Owner. Pick your verified Platform Owner Google account (savinnekshadewasingha@gmail.com).`;
+                `${emailLabel} is not authorized as Platform Owner. Pick your verified Platform Owner Google account (savin@owner.com).`;
           if (isLoginScreen) {
             setAuthError(msg);
           } else {
@@ -435,14 +464,14 @@ export const PlatformOwnerPortal: React.FC = () => {
         setLinkingGoogle(false);
       }
     },
-    [fetchPlatformData, keepSignedIn, pushToast, setSessionToken],
+    [applySnapshot, fetchPlatformData, keepSignedIn, pushToast, sessionToken, setSessionToken],
   );
 
   useEffect(() => {
-    if (sessionToken && authReady) {
+    if ((sessionToken || isFirebaseOwnerSignedIn) && authReady) {
       void fetchPlatformData();
     }
-  }, [sessionToken, authReady, firebaseUser?.uid, firebaseUser?.emailVerified, fetchPlatformData]);
+  }, [sessionToken, isFirebaseOwnerSignedIn, authReady, firebaseUser?.uid, firebaseUser?.emailVerified, fetchPlatformData]);
 
   const runOwnerAction = async (
     action: () => Promise<AdminPlatformSnapshot>,
@@ -665,12 +694,42 @@ export const PlatformOwnerPortal: React.FC = () => {
   const submitCredentialsAndSendOtp = async () => {
     setAuthError('');
     setAuthStatusMsg('');
-    if (!usernameInput.trim() || !passwordInput) {
-      setAuthError('Enter your owner username and password.');
+    const cleanUser = usernameInput.trim();
+    if (!cleanUser || !passwordInput) {
+      setAuthError('Enter your owner email and password.');
       return;
     }
     setAuthBusy(true);
     try {
+      // Direct Firebase Email/Password sign-in (single login, persistent live Firestore access)
+      if (cleanUser.includes('@')) {
+        await applyAuthPersistence(keepSignedIn);
+        const cred = await signInWithEmailAndPassword(auth, cleanUser, passwordInput);
+        const idToken = await cred.user.getIdToken(true);
+        const sessRes = await fetch('/api/owner/google-session', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ remember: keepSignedIn }),
+        });
+        const sessData = (await sessRes.json().catch(() => ({}))) as {
+          sessionToken?: string;
+          username?: string;
+          error?: string;
+        };
+        if (!sessRes.ok || !sessData.sessionToken) {
+          setAuthError(sessData.error || 'This account is not authorized as Platform Owner.');
+          return;
+        }
+        setSessionToken(sessData.sessionToken, keepSignedIn);
+        setOwnerUsername(sessData.username || cred.user.email || 'Platform Owner');
+        setPasswordInput('');
+        pushToast('Welcome back, Platform Owner.', 'success');
+        return;
+      }
+
       const credController = new AbortController();
       const credTimer = window.setTimeout(() => credController.abort(), 15000);
       cancelOtpFlowRef.current = () => credController.abort();
@@ -769,6 +828,7 @@ export const PlatformOwnerPortal: React.FC = () => {
         // Ignore sign-out network issues
       }
     }
+    await signOut(auth).catch(() => {});
     setSessionToken(null);
     setOwnerUsername('');
     setPasswordInput('');
@@ -777,10 +837,10 @@ export const PlatformOwnerPortal: React.FC = () => {
     setAuthStep('credentials');
     setAuthError('');
     setGoogleLinkError('');
-    setAuthStatusMsg('Signed out. Password and Firebase mobile OTP are required to enter again.');
+    setAuthStatusMsg('Signed out.');
   };
 
-  if (sessionRestoring && !sessionToken) {
+  if (sessionRestoring && !isPortalAuthenticated) {
     return (
       <div className="min-h-screen theme-banner text-white flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-3 text-center">
@@ -792,7 +852,7 @@ export const PlatformOwnerPortal: React.FC = () => {
   }
 
   // --- Unauthenticated / Separated Login Screen ---
-  if (!sessionToken) {
+  if (!isPortalAuthenticated) {
     return (
       <div className="min-h-screen theme-banner text-white flex flex-col">
         <header className="max-w-6xl w-full mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
@@ -920,7 +980,7 @@ export const PlatformOwnerPortal: React.FC = () => {
                 <div className="flex items-center justify-between gap-2 text-[11px] text-[#64748B]">
                   <span className="inline-flex items-center gap-1.5">
                     <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>{tr('Firebase SMS OTP required on every login.')}</span>
+                    <span>{tr('Signs directly into Firebase Auth & live Firestore.')}</span>
                   </span>
                   <button
                     type="button"
@@ -941,7 +1001,7 @@ export const PlatformOwnerPortal: React.FC = () => {
                     disabled={authBusy}
                     className="flex-1 py-2.5 text-sm font-semibold theme-accent-btn rounded-lg disabled:opacity-60"
                   >
-                    {tr(authBusy ? 'Verifying & Sending OTP...' : 'Continue to Mobile OTP')}
+                    {tr(authBusy ? 'Signing In...' : 'Sign In to Owner Portal')}
                   </button>
                   {authBusy && (
                     <button

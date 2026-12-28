@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import {
+  browserPopupRedirectResolver,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   reload,
@@ -89,7 +90,7 @@ const LAST_AREA_KEY = 'myclass_last_area_v1';
 const LAST_DASHBOARD_SECTION_KEY = 'myclass_last_dashboard_section_v1';
 const OWNER_SESSION_KEY = 'myclass_owner_session_v1';
 const PENDING_SIGNUP_PREFIX = 'myclass_pending_signup_v1_';
-const PLATFORM_OWNER_EMAIL = 'savinnekshadewasingha@gmail.com';
+const PLATFORM_OWNER_EMAIL = 'savin@owner.com';
 
 const RESTORABLE_AREAS: AppArea[] = [
   'dashboard',
@@ -308,7 +309,7 @@ export interface ToastItem {
 export const DEFAULT_SUPPORT_CONFIG: PlatformSupportConfig = {
   phone: '+94 71 888 2359',
   whatsapp: '+94 71 888 2359',
-  email: 'savinnekshadewasingha@gmail.com',
+  email: 'savin@owner.com',
   note: 'Contact the MyClass Platform Owner with your Institute Name and Reference Code to complete payment and activate your account.',
 };
 
@@ -1298,13 +1299,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const emailLower = (user.email || '').trim().toLowerCase();
         const isPlatformOwnerEmail = emailLower === PLATFORM_OWNER_EMAIL;
 
-        // 1. Platform Owner signed in with Google: seamlessly keep/restore their server session
-        if (isPlatformOwnerEmail) {
-          if (!ownerSessionTokenRef.current) {
+        // 1. Platform Owner session active (direct Firebase Auth email match OR already signed in via owner portal credentials)
+        const hasActiveOwnerSession =
+          Boolean(ownerSessionTokenRef.current) &&
+          (areaRef.current === 'platform-owner' || savedArea === 'platform-owner');
+        if (isPlatformOwnerEmail || hasActiveOwnerSession) {
+          if (isPlatformOwnerEmail && !ownerSessionTokenRef.current) {
             await exchangeGoogleTokenForOwnerSession(user, keepSignedInRef.current);
           }
           setActiveRole('platform_admin');
-          if (
+          if (isPlatformOwnerEmail) {
+            if (areaRef.current !== 'public') {
+              setAreaState('platform-owner');
+              saveLastArea('platform-owner');
+            }
+          } else if (
             savedArea === 'platform-owner' ||
             areaRef.current === 'platform-owner' ||
             areaRef.current === 'auth'
@@ -2232,7 +2241,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         await applyAuthPersistence(shouldRemember);
         setKeepSignedIn(shouldRemember);
-        const cred = await signInWithPopup(auth, googleProvider);
+        const cred = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
         const email = (cred.user.email || '').trim().toLowerCase();
         if (email === PLATFORM_OWNER_EMAIL) {
           await exchangeGoogleTokenForOwnerSession(cred.user, shouldRemember);
@@ -2262,16 +2271,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await applyAuthPersistence(shouldRemember);
         setKeepSignedIn(shouldRemember);
         const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        const emailLower = (cred.user.email || email).trim().toLowerCase();
+        if (emailLower === PLATFORM_OWNER_EMAIL) {
+          await exchangeGoogleTokenForOwnerSession(cred.user, shouldRemember);
+          setActiveRole('platform_admin');
+          setArea('platform-owner');
+          pushToast('Welcome back, Platform Owner.', 'success');
+          return;
+        }
         setActiveRole('owner');
         setDashboardSection('overview');
         setArea('dashboard');
-        void checkInstitutionHold(cred.user.email || email);
+        void checkInstitutionHold(emailLower);
         pushToast(`Signed in as ${cred.user.email ?? email}`, 'success');
       } finally {
         explicitSignInInProgressRef.current = false;
       }
     },
-    [checkInstitutionHold, pushToast, setArea, setDashboardSection, setKeepSignedIn],
+    [checkInstitutionHold, exchangeGoogleTokenForOwnerSession, pushToast, setArea, setDashboardSection, setKeepSignedIn],
   );
 
   const signUpWithEmail = useCallback(async (email: string, password: string, displayName?: string) => {

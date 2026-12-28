@@ -568,14 +568,7 @@ export type DetectedRole = 'platform_owner' | 'teacher' | 'card_marker' | 'insti
  */
 export function detectUserRoleFromCredentials(identifier: string): DetectedRole {
   const clean = identifier.trim().toLowerCase();
-  if (
-    clean === 'savin@321' ||
-    clean === 'savinnekshadewasingha@gmail.com' ||
-    clean === '0718882359' ||
-    clean === '+94718882359' ||
-    clean === 'owner' ||
-    clean === 'platform_admin'
-  ) {
+  if (clean === 'savin@owner.com') {
     return 'platform_owner';
   }
   if (clean.includes('teacher') || clean.includes('lecturer')) {
