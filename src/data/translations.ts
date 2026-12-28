@@ -405,6 +405,69 @@ function translatePatternToSinhala(input: string): string | null {
   if ((m = input.match(/^e\.g\.\s*(.+)$/i))) {
     return `උදා: ${tr(m[1], 'si')}`;
   }
+  if ((m = input.match(/^You have (\d+) payment receipt\(s\) awaiting Platform Owner approval\. Once approved, your due date updates automatically and any restriction is lifted\.$/i))) {
+    return `වේදිකා හිමිකරුගේ අනුමැතිය බලාපොරොත්තු වන ගෙවීම් රිසිට්පත් ${m[1]} ක් ඔබ සතුව ඇත. අනුමත කළ පසු ඔබේ නියමිත දිනය ස්වයංක්‍රීයව යාවත්කාලීන වී සියලු සීමා ඉවත් වේ.`;
+  }
+  if ((m = input.match(/^Day (\d+):\s*Temporary Restriction$/i))) {
+    return `දින ${m[1]}: තාවකාලික සීමා කිරීම`;
+  }
+  if ((m = input.match(/^Days (\d+)[–-](\d+)$/i))) {
+    return `දින ${m[1]}–${m[2]}`;
+  }
+  if ((m = input.match(/^After Day (\d+)$/i))) {
+    return `දින ${m[1]} ට පසු`;
+  }
+  if ((m = input.match(/^Cloud Firestore sync is paused until (.+) is verified\.$/i))) {
+    return `${m[1]} තහවුරු කරන තෙක් Cloud Firestore සමමුහුර්තකරණය නතර කර ඇත.`;
+  }
+  if ((m = input.match(/^Mark (\d+) Remaining Present$/i))) {
+    return `ඉතිරි ${m[1]} දෙනා පැමිණි බව සටහන් කරන්න`;
+  }
+  if ((m = input.match(/^Select all (\d+) matching$/i))) {
+    return `ගැලපෙන සියලුම ${m[1]} දෙනා තෝරන්න`;
+  }
+  if ((m = input.match(/^Import (\d+) Students$/i))) {
+    return `සිසුන් ${m[1]} දෙනා ආයාත කරන්න`;
+  }
+  if ((m = input.match(/^Provide a reason for rejecting (.+)'s receipt \(Ref:\s*(.+)\)\.$/i))) {
+    return `${m[1]} ගේ රිසිට්පත (යොමුව: ${m[2]}) ප්‍රතික්ෂේප කිරීමට හේතුවක් සපයන්න.`;
+  }
+  if ((m = input.match(/^Payment is (\d+) days? overdue\. Only attendance marking, payment processing, and receipt upload are allowed until day (\d+)\.$/i))) {
+    return `ගෙවීම දින ${m[1]} කින් කල් ඉකුත් වී ඇත. දින ${m[2]} දක්වා පැමිණීම සටහන් කිරීම, ගෙවීම් ලබාගැනීම සහ රිසිට්පත් උඩුගත කිරීමට පමණක් අවසර ඇත.`;
+  }
+  if ((m = input.match(/^Monthly payment is (\d+) days? overdue \(passed the (\d+)-day grace limit\)\. Upload your payment receipt to reactivate\.$/i))) {
+    return `මාසික ගෙවීම දින ${m[1]} කින් කල් ඉකුත් වී ඇත (දින ${m[2]} සහන සීමාව ඉක්මවා ඇත). නැවත සක්‍රිය කිරීමට ඔබේ ගෙවීම් රිසිට්පත උඩුගත කරන්න.`;
+  }
+  if ((m = input.match(/^Monthly payment is (\d+) days? overdue\. Temporary restriction starts in (\d+) days?\.$/i))) {
+    return `මාසික ගෙවීම දින ${m[1]} කින් කල් ඉකුත් වී ඇත. දින ${m[2]} කින් තාවකාලික සීමාව ආරම්භ වේ.`;
+  }
+  if ((m = input.match(/^Overdue \((\d+)d\)$/i))) {
+    return `කල් ඉකුත් වී ඇත (දින ${m[1]})`;
+  }
+  if ((m = input.match(/^Due in (\d+)d$/i))) {
+    return `දින ${m[1]} කින් ගෙවිය යුතුයි`;
+  }
+  if ((m = input.match(/^Your monthly subscription payment is due in (\d+) days? \((.+)\)\.$/i))) {
+    return `ඔබේ මාසික දායකත්ව ගෙවීම දින ${m[1]} කින් (${m[2]}) ගෙවිය යුතුයි.`;
+  }
+  if ((m = input.match(/^Next monthly payment due on (.+) \((\d+) days? remaining\)\.$/i))) {
+    return `ඊළඟ මාසික ගෙවීම ${m[1]} දිනට නියමිතයි (දින ${m[2]} ක් ඉතිරිව ඇත).`;
+  }
+  if ((m = input.match(/^NOT PAID!\s*(.+)\s+blocked from\s+(.+)\.$/i))) {
+    return `ගෙවා නැත! ${m[1]} — ${m[2]} පන්තියට ඇතුළුවීම අවහිර කරන ලදී.`;
+  }
+  if ((m = input.match(/^Collected\s+(Rs\.\s*[\d,]+)\s+for\s+(\d+)\s+class(?:es)?\.$/i))) {
+    return `පන්ති ${m[2]} ක් සඳහා ${m[1]} එකතු කරන ලදී.`;
+  }
+  if ((m = input.match(/^(\d+)\s+class(?:es)?\s+NOT PAID for\s+(.+)\.?$/i))) {
+    return `${m[2]} සඳහා පන්ති ${m[1]} ක් ගෙවා නැත.`;
+  }
+  if ((m = input.match(/^(\d+)\s+more class(?:es)?\s+left to pay$/i))) {
+    return `තවත් පන්ති ${m[1]} ක් ගෙවීමට ඉතිරිව ඇත`;
+  }
+  if ((m = input.match(/^(\d+)\s+enrolled class(?:es)?\s+loaded$/i))) {
+    return `ඇතුළත් වූ පන්ති ${m[1]} ක් පූරණය විය`;
+  }
 
   return null;
 }

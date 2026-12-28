@@ -7,6 +7,7 @@ import {
   CameraOff,
   CheckCircle2,
   ClipboardCheck,
+  History,
   LogOut,
   Menu,
   Printer,
@@ -16,6 +17,7 @@ import {
   ScanLine,
   Search,
   Settings,
+  Ticket,
   Volume2,
   VolumeX,
   Wallet,
@@ -83,6 +85,7 @@ export const CardMarkerDashboard: React.FC = () => {
   } = useApp();
 
   const classes = useMemo(() => staffWorkspace?.classes ?? [], [staffWorkspace]);
+  const teachers = useMemo(() => staffWorkspace?.teachers ?? [], [staffWorkspace]);
   const students = useMemo(() => staffWorkspace?.students ?? [], [staffWorkspace]);
   const attendance = useMemo(() => staffWorkspace?.attendance ?? [], [staffWorkspace]);
   const payments = useMemo(() => staffWorkspace?.payments ?? [], [staffWorkspace]);
@@ -111,6 +114,7 @@ export const CardMarkerDashboard: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
+  const studentCardRef = useRef<HTMLDivElement | null>(null);
   const scanIntervalRef = useRef<number | null>(null);
   const isDetectingRef = useRef(false);
   const submittingRef = useRef<Set<string>>(new Set());
@@ -335,13 +339,19 @@ export const CardMarkerDashboard: React.FC = () => {
         const isPaid = Boolean(getCurrentMonthPayment(student.id, cls.id));
         const activePass = findActiveGatePass(student, cls.id, scanDate);
         if (!isFree && !isPaid && !activePass) {
-          playScanSound('warning', muted);
           speakNotPaid(muted);
-          notifyResult(
-            'warning',
-            tr('Unpaid — Entry Blocked'),
-            `${student.name} · ${cls.title} (${tr('Collect fee in QR Payment tab')})`,
-          );
+          try {
+            if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+              navigator.vibrate([80, 40, 80, 40, 120]);
+            }
+          } catch {
+            // ignore unsupported browsers
+          }
+          setFeedback({
+            tone: 'error',
+            title: tr('NOT PAID — DO NOT ENTER'),
+            subtitle: `${student.name} · ${cls.title} (${tr('Attendance NOT marked')})`,
+          });
           setAutoClearDeadline(null);
           setSecondsLeft(0);
           return;
@@ -515,6 +525,137 @@ export const CardMarkerDashboard: React.FC = () => {
       attendance,
       autoPrint,
       customAmounts,
+      muted,
+      notifyResult,
+      payMethod,
+      payments,
+      pushToast,
+      setStaffWorkspace,
+      staffAccount,
+      staffOwnerUid,
+      staffSessionToken,
+      staffWorkspace,
+      tr,
+    ],
+  );
+
+  const handleCollectAllFees = useCallback(
+    async (student: Student, classList: ClassItem[]) => {
+      if (!staffSessionToken || !staffOwnerUid || !staffWorkspace) return;
+      if (student.freeCard || student.scholarshipDiscountPercent >= 100) return;
+      const discountPct = Math.min(100, Math.max(0, student.scholarshipDiscountPercent || 0));
+      const eligible = classList.filter(
+        (c) =>
+          c.monthlyFee > 0 &&
+          !checkDuplicateMonthlyPayment(payments, student.id, c.id, getSriLankaMonth()),
+      );
+      if (eligible.length === 0) return;
+
+      const batchKey = `pay:batch:${student.id}`;
+      if (submittingRef.current.has(batchKey)) return;
+      submittingRef.current.add(batchKey);
+      setBusyKey('pay:batch');
+
+      try {
+        const slToday = getSriLankaDate();
+        const slMonth = getSriLankaMonth();
+        const nowTime = getSriLankaTime();
+        const nextPaymentsList = [...payments];
+        const newPayments: Payment[] = [];
+        const newAttendance: AttendanceRecord[] = [];
+
+        for (const cls of eligible) {
+          if (checkDuplicateMonthlyPayment(nextPaymentsList, student.id, cls.id, slMonth)) continue;
+          const baseAmount = cls.monthlyFee;
+          const netAmount = Math.max(0, Math.round(baseAmount * (1 - discountPct / 100)));
+          const payment: Payment = {
+            id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            receiptNo: generateNextReceiptNo(nextPaymentsList, 'REC'),
+            studentId: student.id,
+            classId: cls.id,
+            category: 'Monthly',
+            month: slMonth,
+            amount: netAmount,
+            discount: baseAmount - netAmount,
+            method: payMethod,
+            status: 'completed',
+            cashierName: staffAccount?.displayName || 'Card Marker',
+            branchId: student.branchId || cls.branchId || staffWorkspace.branches?.[0]?.id || '',
+            date: slToday,
+            time: nowTime,
+            note: 'Card Marker Pay All',
+          };
+          nextPaymentsList.unshift(payment);
+          newPayments.push(payment);
+
+          if (
+            alsoMarkAttendance &&
+            isStudentEnrolledInClass(student, cls.id) &&
+            !checkDuplicateAttendance([...newAttendance, ...attendance], student.id, cls.id, slToday)
+          ) {
+            newAttendance.unshift({
+              id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              studentId: student.id,
+              classId: cls.id,
+              date: slToday,
+              time: nowTime,
+              status: 'present',
+              method: 'Manual',
+              station: staffAccount?.displayName || 'Card Marker',
+            });
+          }
+        }
+
+        if (newPayments.length === 0) return;
+
+        const mergedPayments = (await saveStaffWorkspaceSliceCloud(
+          staffOwnerUid,
+          'payments',
+          nextPaymentsList,
+        )) as Payment[];
+        let nextAttendance = attendance;
+        if (newAttendance.length > 0) {
+          nextAttendance = (await saveStaffWorkspaceSliceCloud(
+            staffOwnerUid,
+            'attendance',
+            [...newAttendance, ...attendance],
+          )) as AttendanceRecord[];
+        }
+        const totalCollected = newPayments.reduce((sum, p) => sum + p.amount, 0);
+        const lastPay = newPayments[newPayments.length - 1];
+        void appendStaffSecurityLogCloud(staffOwnerUid, {
+          institutionKey: staffAccount?.institutionKey || '',
+          accountId: staffAccount?.id,
+          username: staffAccount?.username || 'marker',
+          role: staffAccount?.role || 'card_marker',
+          event: 'PAYMENT_COLLECTED',
+          detail: `Collected ${formatLkr(totalCollected)} (${newPayments.length} classes) from ${student.name}`,
+        });
+        setStaffWorkspace({ ...staffWorkspace, payments: mergedPayments, attendance: nextAttendance });
+        setReceiptToPrint(lastPay);
+        setLastPaidConfirm({
+          payment: { ...lastPay, amount: totalCollected },
+          studentName: student.name,
+          classTitle: `${newPayments.length} ${tr('classes paid')}`,
+        });
+        playScanSound('payment', muted);
+        setFeedback({
+          tone: 'success',
+          title: `${tr('PAID ALL')} ${formatLkr(totalCollected)}`,
+          subtitle: `${student.name} · ${newPayments.length} ${tr('classes')}`,
+        });
+        pushToast(`Collected ${formatLkr(totalCollected)} for ${newPayments.length} classes.`, 'success');
+      } catch (err) {
+        notifyResult('error', err instanceof Error ? err.message : tr('Payment failed'), student.name);
+      } finally {
+        submittingRef.current.delete(batchKey);
+        setBusyKey(null);
+      }
+    },
+    [
+      alsoMarkAttendance,
+      attendance,
+      muted,
       notifyResult,
       payMethod,
       payments,
@@ -549,6 +690,10 @@ export const CardMarkerDashboard: React.FC = () => {
       setShowOtherClasses(section === 'payment' && (student.enrolledClassIds?.length ?? 0) === 0);
       if (section === 'attendance') {
         resetAutoClearTimer();
+      } else {
+        window.setTimeout(() => {
+          studentCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 90);
       }
 
       if (fromSubmit) {
@@ -581,10 +726,10 @@ export const CardMarkerDashboard: React.FC = () => {
             isFreeStudent || unpaidCount === 0 ? 'success' : 'warning',
             `${student.name} (${student.id})${isFreeStudent ? ` · ${tr('Free Card')}` : ''}`,
             isFreeStudent
-              ? tr('Free Card — monthly fee waived.')
+              ? tr('Free Card — no need to pay.')
               : unpaidCount === 0
-              ? `${tr('All enrolled classes paid for')} ${currentMonth}.`
-              : `${unpaidCount} ${tr(unpaidCount === 1 ? 'unpaid class for' : 'unpaid classes for')} ${currentMonth}.`,
+              ? `${tr('All classes PAID for')} ${currentMonth}.`
+              : `${unpaidCount} ${tr(unpaidCount === 1 ? 'class NOT PAID for' : 'classes NOT PAID for')} ${currentMonth}.`,
           );
         }
         focusScannerInput();
@@ -789,6 +934,12 @@ export const CardMarkerDashboard: React.FC = () => {
     return students.filter((s) => matchesStudentSearch(s, q)).slice(0, 16);
   }, [students, searchQuery]);
 
+  const teacherById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of teachers) map.set(t.id, t.name);
+    return map;
+  }, [teachers]);
+
   const enrolledClasses = useMemo(() => {
     if (!selectedStudent) return [];
     const ids = new Set(selectedStudent.enrolledClassIds || []);
@@ -800,6 +951,49 @@ export const CardMarkerDashboard: React.FC = () => {
     const ids = new Set(selectedStudent.enrolledClassIds || []);
     return classes.filter((c) => !ids.has(c.id));
   }, [classes, selectedStudent]);
+
+  const selectedStudentPayments = useMemo(() => {
+    if (!selectedStudent) return [];
+    const norm = selectedStudent.id.trim().toUpperCase();
+    return payments
+      .filter((p) => p.studentId.trim().toUpperCase() === norm && p.status === 'completed')
+      .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+  }, [payments, selectedStudent]);
+
+  const lastPaymentByClass = useMemo(() => {
+    const map = new Map<string, Payment>();
+    for (const p of selectedStudentPayments) {
+      if (p.classId && !map.has(p.classId)) map.set(p.classId, p);
+    }
+    return map;
+  }, [selectedStudentPayments]);
+
+  const enrolledFeeSummary = useMemo(() => {
+    if (!selectedStudent) {
+      return { isFree: false, paidCount: 0, unpaidClasses: [] as ClassItem[], unpaidPayable: [] as ClassItem[], totalDue: 0 };
+    }
+    const discountPct = Math.min(100, Math.max(0, selectedStudent.scholarshipDiscountPercent || 0));
+    const isFree = Boolean(selectedStudent.freeCard || discountPct >= 100);
+    if (isFree) {
+      return { isFree: true, paidCount: enrolledClasses.length, unpaidClasses: [], unpaidPayable: [], totalDue: 0 };
+    }
+    let paidCount = 0;
+    const unpaidClasses: ClassItem[] = [];
+    const unpaidPayable: ClassItem[] = [];
+    let totalDue = 0;
+    for (const cls of enrolledClasses) {
+      if (getCurrentMonthPayment(selectedStudent.id, cls.id)) {
+        paidCount += 1;
+      } else {
+        unpaidClasses.push(cls);
+        if (cls.monthlyFee > 0) {
+          unpaidPayable.push(cls);
+          totalDue += Math.max(0, Math.round(cls.monthlyFee * (1 - discountPct / 100)));
+        }
+      }
+    }
+    return { isFree: false, paidCount, unpaidClasses, unpaidPayable, totalDue };
+  }, [enrolledClasses, getCurrentMonthPayment, selectedStudent]);
 
   if (!staffSessionToken || !staffAccount) {
     return (
@@ -835,19 +1029,33 @@ export const CardMarkerDashboard: React.FC = () => {
   const renderAttendanceClassRow = (cls: ClassItem, student: Student, enrolled: boolean) => {
     const attRec = getTodayAttendanceRecord(student.id, cls.id);
     const isAttBusy = busyKey === `att:${cls.id}`;
+    const disc = Math.min(100, Math.max(0, student.scholarshipDiscountPercent || 0));
+    const isFree = Boolean(student.freeCard || disc >= 100);
+    const isPaid = Boolean(getCurrentMonthPayment(student.id, cls.id));
+    const classPass = findActiveGatePass(student, cls.id, today);
+    const needsPay = !isFree && !isPaid && !classPass && !attRec;
 
     return (
       <div
         key={cls.id}
-        className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
-          classFilterId === cls.id
+        className={`rounded-2xl border-2 p-4 flex flex-wrap items-center justify-between gap-3 transition-colors ${
+          needsPay
+            ? 'border-red-500 bg-red-50'
+            : attRec
+            ? 'border-emerald-400 bg-emerald-50/70'
+            : classFilterId === cls.id
             ? 'border-[var(--theme-accent)] bg-[var(--theme-accent-soft)]/50'
             : 'border-slate-200 bg-[#F8FAFC]/70'
         }`}
       >
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm font-bold truncate" style={{ color: 'var(--theme-primary)' }}>
+            {needsPay && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-black uppercase bg-red-600 text-white">
+                <XCircle className="w-3.5 h-3.5" /> {tr('NOT PAID')}
+              </span>
+            )}
+            <p className="text-sm font-extrabold truncate text-[#0F172A]">
               {cls.title}
             </p>
             {!enrolled && (
@@ -856,18 +1064,13 @@ export const CardMarkerDashboard: React.FC = () => {
               </span>
             )}
           </div>
-          <p className="text-xs text-[#64748B] mt-0.5">
+          <p className={`text-xs mt-0.5 ${needsPay ? 'text-red-800 font-semibold' : 'text-[#64748B]'}`}>
             {tr(cls.subject)} · {tr(cls.dayOfWeek)} · <span className="font-mono-num">{cls.startTime}–{cls.endTime}</span>
           </p>
         </div>
 
         <div className="shrink-0 flex flex-wrap items-center gap-2">
           {(() => {
-            const disc = Math.min(100, Math.max(0, student.scholarshipDiscountPercent || 0));
-            const isFree = Boolean(student.freeCard || disc >= 100);
-            const isPaid = Boolean(getCurrentMonthPayment(student.id, cls.id));
-            const classPass = findActiveGatePass(student, cls.id, today);
-            const needsPay = !isFree && !isPaid && !classPass && !attRec;
             if (attRec) {
               return (
                 <button
@@ -887,14 +1090,20 @@ export const CardMarkerDashboard: React.FC = () => {
                   type="button"
                   onClick={() => {
                     unlockScanAudio();
+                    speakNotPaid(muted);
+                    setFeedback({
+                      tone: 'error',
+                      title: tr('NOT PAID — DO NOT ENTER'),
+                      subtitle: `${student.name} · ${cls.title} (${tr('Attendance NOT marked')})`,
+                    });
                     setSection('payment');
                     setClassFilterId(cls.id);
                     setSelectedStudentId(student.id);
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-extrabold rounded-xl bg-amber-600 hover:bg-amber-700 text-white whitespace-nowrap min-h-[42px] shadow-xs"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-black rounded-xl bg-red-600 hover:bg-red-700 text-white whitespace-nowrap min-h-[46px] shadow-sm"
                 >
                   <Wallet className="w-4 h-4" />
-                  {tr('Unpaid — Collect Fee')}
+                  {tr('NOT PAID — PAY FEE')}
                 </button>
               );
             }
@@ -921,60 +1130,100 @@ export const CardMarkerDashboard: React.FC = () => {
 
   const renderPaymentClassRow = (cls: ClassItem, student: Student, enrolled: boolean) => {
     const payRec = getCurrentMonthPayment(student.id, cls.id);
+    const lastPay = lastPaymentByClass.get(cls.id);
+    const teacherName = cls.teacherId ? teacherById.get(cls.teacherId) : '';
     const isPayBusy = busyKey === `pay:${cls.id}`;
     const isCustomFee = cls.monthlyFee <= 0;
     const discountPct = Math.min(100, Math.max(0, student.scholarshipDiscountPercent || 0));
     const isFree = Boolean(student.freeCard || discountPct >= 100);
     const netMonthly = cls.monthlyFee > 0 ? Math.max(0, Math.round(cls.monthlyFee * (1 - discountPct / 100))) : 0;
+    const classPass = findActiveGatePass(student, cls.id, today);
+
+    const cardTone = isFree
+      ? 'border-indigo-200 bg-indigo-50/60'
+      : payRec
+      ? 'border-emerald-400 bg-emerald-50/90'
+      : classPass
+      ? 'border-amber-400 bg-amber-50/70'
+      : 'border-rose-300 bg-rose-50/70';
 
     return (
       <div
         key={cls.id}
-        className={`rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
-          classFilterId === cls.id
-            ? 'border-[var(--theme-accent)] bg-[var(--theme-accent-soft)]/50'
-            : 'border-slate-200 bg-[#F8FAFC]/70'
-        }`}
+        className={`rounded-2xl border-2 p-4 flex flex-col gap-3 transition-colors ${cardTone}`}
       >
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm font-bold truncate" style={{ color: 'var(--theme-primary)' }}>
-              {cls.title}
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {payRec ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase bg-emerald-600 text-white">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> {tr('PAID')}
+                </span>
+              ) : isFree ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase bg-indigo-600 text-white">
+                  {tr('FREE CARD')}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase bg-rose-600 text-white">
+                  <AlertTriangle className="w-3.5 h-3.5" /> {tr('NOT PAID')}
+                </span>
+              )}
+              {classPass && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-900 bg-amber-200/90 px-2 py-0.5 rounded-full">
+                  <Ticket className="w-3 h-3" /> {classPass.label}
+                </span>
+              )}
+              {!enrolled && (
+                <span className="text-[11px] font-semibold text-slate-700 bg-slate-200 px-2 py-0.5 rounded-full">
+                  {tr('Other Class')}
+                </span>
+              )}
+            </div>
+            <p className="text-base font-extrabold text-[#0F172A] leading-snug">{cls.title}</p>
+            <p className="text-xs font-medium text-[#475569]">
+              {tr(cls.dayOfWeek)}
+              {cls.startTime ? ` · ${cls.startTime}` : ''}
+              {teacherName ? ` · ${teacherName}` : ''}
             </p>
-            {!enrolled && (
-              <span className="text-[10px] font-semibold text-[#64748B] bg-slate-200/70 px-1.5 py-0.5 rounded">
-                {tr('Not enrolled')}
-              </span>
-            )}
           </div>
-          <p className="text-xs text-[#64748B] mt-0.5">
-            {tr(cls.subject)} ·{' '}
-            <span className="font-mono-num">
-              {isCustomFee ? tr('Custom Fee') : `${formatLkr(cls.monthlyFee)} / ${tr('mo')}`}
-              {discountPct > 0 && discountPct < 100 && !isCustomFee ? ` (-${discountPct}% → ${formatLkr(netMonthly)})` : ''}
-            </span>
-          </p>
+          <div className="text-right shrink-0">
+            <p className={`text-lg sm:text-xl font-black font-mono-num leading-none ${payRec ? 'text-emerald-800' : isFree ? 'text-indigo-800' : 'text-rose-900'}`}>
+              {isFree ? tr('FREE') : isCustomFee ? tr('Custom') : formatLkr(payRec ? payRec.amount : netMonthly)}
+            </p>
+            <p className="text-[11px] font-mono-num text-[#64748B] mt-1">{currentMonth}</p>
+          </div>
         </div>
 
-        <div className="shrink-0 flex flex-wrap items-center gap-2">
-          {isFree ? (
-            <span className="text-xs font-semibold px-3 py-1.5" style={{ color: 'var(--theme-accent-ink)' }}>
-              {tr('Free Card (Waived)')}
-            </span>
-          ) : payRec ? (
+        {payRec ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-200/80">
+            <p className="text-xs font-semibold text-emerald-900 font-mono-num">
+              {tr('Paid on')} {payRec.date} · {payRec.receiptNo}
+            </p>
             <button
               type="button"
               onClick={() => {
                 setReceiptToPrint(payRec);
                 window.setTimeout(() => window.print(), 180);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-[#15803D] hover:bg-emerald-100 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl border-2 border-emerald-600 bg-white text-emerald-800 hover:bg-emerald-100 min-h-[42px]"
             >
-              <Printer className="w-3.5 h-3.5" />
-              {tr('Paid')} · {payRec.receiptNo}
+              <Printer className="w-4 h-4" />
+              {tr('Receipt')}
             </button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1.5">
+          </div>
+        ) : isFree ? (
+          <p className="text-xs font-semibold text-indigo-800 pt-2 border-t border-indigo-200/80">
+            {tr('Student has a free card — do not collect fee.')}
+          </p>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-rose-200/80">
+            <p className="text-xs font-medium text-[#475569]">
+              {lastPay
+                ? `${tr('Last paid')}: ${lastPay.month} (${formatLkr(lastPay.amount)})`
+                : tr('No past payments for this class')}
+              {discountPct > 0 && discountPct < 100 && !isCustomFee ? ` · -${discountPct}%` : ''}
+            </p>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
               {isCustomFee && (
                 <input
                   type="number"
@@ -982,8 +1231,8 @@ export const CardMarkerDashboard: React.FC = () => {
                   inputMode="numeric"
                   value={customAmounts[cls.id] ?? ''}
                   onChange={(e) => setCustomAmounts((prev) => ({ ...prev, [cls.id]: e.target.value }))}
-                  placeholder={tr('Amount (LKR)')}
-                  className="w-28 px-2.5 py-1.5 text-xs font-mono-num border border-slate-300 rounded-lg bg-white min-h-[38px]"
+                  placeholder={tr('Enter Rs.')}
+                  className="w-full sm:w-28 px-3 py-2 text-sm font-bold font-mono-num border-2 border-slate-300 rounded-xl bg-white min-h-[48px]"
                 />
               )}
               <button
@@ -993,18 +1242,18 @@ export const CardMarkerDashboard: React.FC = () => {
                   unlockScanAudio();
                   void handleCollectFee(student, cls);
                 }}
-                className="theme-accent-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold rounded-xl disabled:opacity-60 whitespace-nowrap min-h-[48px] shadow-xs"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 text-base font-black rounded-xl disabled:opacity-60 whitespace-nowrap min-h-[52px] bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
               >
-                <Wallet className="w-4 h-4" />
+                <Wallet className="w-5 h-5" />
                 {isPayBusy
-                  ? tr('Processing...')
+                  ? tr('Saving...')
                   : isCustomFee
-                  ? tr('Record Payment')
-                  : `${tr('Collect')} ${formatLkr(netMonthly)}`}
+                  ? tr('PAY NOW')
+                  : `${tr('PAY')} ${formatLkr(netMonthly)}`}
               </button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -1159,6 +1408,13 @@ export const CardMarkerDashboard: React.FC = () => {
                           <p className="text-xs font-semibold text-emerald-900 truncate">
                             {lastPaidConfirm.studentName} · {lastPaidConfirm.classTitle} · {lastPaidConfirm.payment.receiptNo}
                           </p>
+                          {selectedStudent && (
+                            <p className="text-xs font-extrabold mt-0.5 text-emerald-800">
+                              {enrolledFeeSummary.unpaidClasses.length === 0
+                                ? tr('All classes are now PAID!')
+                                : `${enrolledFeeSummary.unpaidClasses.length} ${tr(enrolledFeeSummary.unpaidClasses.length === 1 ? 'more class left to pay' : 'more classes left to pay')}`}
+                            </p>
+                          )}
                         </div>
                       </div>
                       <button
@@ -1203,25 +1459,31 @@ export const CardMarkerDashboard: React.FC = () => {
                 {/* Feedback Banner */}
                 {feedback && (!lastPaidConfirm || isAtt) && (
                   <div
-                    className={`rounded-xl border px-4 py-3 flex items-center justify-between gap-3 ${
+                    className={`rounded-2xl border-2 px-4 py-3.5 flex items-center justify-between gap-3 shadow-sm ${
                       feedback.tone === 'success'
-                        ? 'bg-emerald-50 border-emerald-200 text-[#14532D]'
+                        ? 'bg-emerald-50 border-emerald-400 text-[#14532D]'
                         : feedback.tone === 'warning'
-                        ? 'bg-amber-50 border-amber-200 text-[#78350F]'
-                        : 'bg-red-50 border-red-200 text-[#7F1D1D]'
+                        ? 'bg-amber-50 border-amber-400 text-[#78350F]'
+                        : 'bg-red-600 border-red-800 text-white'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0">
                       {feedback.tone === 'success' ? (
-                        <CheckCircle2 className="w-4 h-4 shrink-0 text-[#15803D]" />
+                        <CheckCircle2 className="w-6 h-6 shrink-0 text-[#15803D]" />
                       ) : feedback.tone === 'warning' ? (
-                        <AlertTriangle className="w-4 h-4 shrink-0 text-[#B45309]" />
+                        <AlertTriangle className="w-6 h-6 shrink-0 text-[#B45309]" />
                       ) : (
-                        <XCircle className="w-4 h-4 shrink-0 text-[#DC2626]" />
+                        <XCircle className="w-8 h-8 shrink-0 text-white" />
                       )}
                       <div className="min-w-0">
-                        <p className="text-xs font-bold truncate">{feedback.title}</p>
-                        {feedback.subtitle && <p className="text-[11px] opacity-85 truncate">{feedback.subtitle}</p>}
+                        <p className={`${feedback.tone === 'error' ? 'text-base sm:text-lg font-black uppercase tracking-wide' : 'text-xs font-bold'} truncate`}>
+                          {feedback.title}
+                        </p>
+                        {feedback.subtitle && (
+                          <p className={`${feedback.tone === 'error' ? 'text-xs font-semibold text-red-100' : 'text-[11px] opacity-85'} truncate`}>
+                            {feedback.subtitle}
+                          </p>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
@@ -1357,24 +1619,17 @@ export const CardMarkerDashboard: React.FC = () => {
 
                     {/* Active Student & Classes */}
                     {selectedStudent ? (
-                      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                      <div ref={studentCardRef} className="bg-white border-2 border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
                         <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
                           <div className="flex items-center gap-3 min-w-0">
                             <Avatar src={selectedStudent.photoUrl} name={selectedStudent.name} size="lg" />
                             <div className="min-w-0">
-                              <p className="text-base font-bold truncate" style={{ color: 'var(--theme-primary)' }}>
+                              <p className="text-lg font-extrabold truncate text-[#0F172A]">
                                 {selectedStudent.name}
                               </p>
-                              <p className="text-xs font-mono-num text-[#64748B] truncate">
-                                {selectedStudent.id} · {tr(selectedStudent.grade)} · {selectedStudent.school}
+                              <p className="text-xs font-mono-num font-semibold text-[#64748B] truncate">
+                                {selectedStudent.id} · {tr(selectedStudent.grade)}
                               </p>
-                              {!isAtt && (selectedStudent.freeCard || selectedStudent.scholarshipDiscountPercent > 0) && (
-                                <p className="text-[11px] font-semibold mt-0.5" style={{ color: 'var(--theme-accent-ink)' }}>
-                                  {selectedStudent.freeCard
-                                    ? tr('Free Card (Fee Waived)')
-                                    : `${selectedStudent.scholarshipDiscountPercent}% ${tr('Scholarship')}`}
-                                </p>
-                              )}
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
@@ -1386,13 +1641,56 @@ export const CardMarkerDashboard: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => (isAtt ? clearActiveAttendance() : setSelectedStudentId(null))}
-                              className="p-1.5 rounded-lg text-[#64748B] hover:bg-slate-100 shrink-0"
+                              className="p-2 rounded-xl text-[#64748B] hover:bg-slate-100 shrink-0"
                               aria-label={tr('Clear student')}
                             >
-                              <X className="w-4 h-4" />
+                              <X className="w-5 h-5" />
                             </button>
                           </div>
                         </div>
+
+                        {/* Big Simple Status Summary for Payment Mode */}
+                        {!isAtt && (
+                          enrolledFeeSummary.isFree ? (
+                            <div className="rounded-2xl border-2 border-indigo-300 bg-indigo-50 p-4 text-center">
+                              <p className="text-base font-black text-indigo-900">{tr('FREE CARD — NO NEED TO PAY')}</p>
+                              <p className="text-xs font-medium text-indigo-700 mt-0.5">{tr('This student can join all enrolled classes without paying.')}</p>
+                            </div>
+                          ) : (
+                            <div className="space-y-3">
+                              <div className="grid grid-cols-2 gap-3">
+                                <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-3 text-center">
+                                  <p className="text-2xl font-black font-mono-num text-emerald-700 leading-none">{enrolledFeeSummary.paidCount}</p>
+                                  <p className="text-xs font-black uppercase text-emerald-900 mt-1">{tr('PAID')}</p>
+                                </div>
+                                <div className={`rounded-2xl border-2 p-3 text-center ${enrolledFeeSummary.unpaidClasses.length > 0 ? 'border-rose-300 bg-rose-50' : 'border-emerald-300 bg-emerald-50'}`}>
+                                  <p className={`text-2xl font-black font-mono-num leading-none ${enrolledFeeSummary.unpaidClasses.length > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                    {enrolledFeeSummary.unpaidClasses.length}
+                                  </p>
+                                  <p className={`text-xs font-black uppercase mt-1 ${enrolledFeeSummary.unpaidClasses.length > 0 ? 'text-rose-900' : 'text-emerald-900'}`}>
+                                    {enrolledFeeSummary.unpaidClasses.length > 0 ? tr('NOT PAID') : tr('ALL PAID')}
+                                  </p>
+                                </div>
+                              </div>
+                              {enrolledFeeSummary.unpaidPayable.length >= 2 && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(busyKey)}
+                                  onClick={() => {
+                                    unlockScanAudio();
+                                    void handleCollectAllFees(selectedStudent, enrolledFeeSummary.unpaidPayable);
+                                  }}
+                                  className="w-full min-h-[56px] px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-base inline-flex items-center justify-center gap-2 shadow-sm"
+                                >
+                                  <Wallet className="w-5 h-5" />
+                                  {busyKey === 'pay:batch'
+                                    ? tr('Saving...')
+                                    : `${tr('PAY ALL')} (${enrolledFeeSummary.unpaidPayable.length} ${tr('classes')}) — ${formatLkr(enrolledFeeSummary.totalDue)}`}
+                                </button>
+                              )}
+                            </div>
+                          )
+                        )}
 
                         {classes.length === 0 ? (
                           <div className="rounded-lg bg-amber-50 border border-amber-200 p-4 text-xs text-[#78350F] flex flex-wrap items-center justify-between gap-2">
@@ -1407,22 +1705,22 @@ export const CardMarkerDashboard: React.FC = () => {
                           </div>
                         ) : (
                           <div className="space-y-4">
-                            <div className="space-y-2.5">
+                            <div className="space-y-3">
                               <div className="flex items-center justify-between">
-                                <h2 className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--theme-primary)' }}>
-                                  <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--theme-accent)' }} />
-                                  {tr('Enrolled Classes')} ({enrolledClasses.length})
+                                <h2 className="text-sm font-extrabold flex items-center gap-1.5 text-[#0F172A]">
+                                  <BookOpen className="w-4 h-4" style={{ color: 'var(--theme-accent)' }} />
+                                  {tr('All Classes')} ({enrolledClasses.length})
                                 </h2>
-                                {!isAtt && <span className="text-[11px] text-[#64748B] font-mono-num">{currentMonth}</span>}
+                                {!isAtt && <span className="text-xs font-mono-num font-bold text-[#475569] bg-slate-100 px-2.5 py-1 rounded-lg">{currentMonth}</span>}
                               </div>
                               {enrolledClasses.length === 0 ? (
-                                <p className="text-xs font-bold text-[#64748B] bg-slate-50 border border-slate-200 rounded-lg p-3">
+                                <p className="text-sm font-semibold text-[#64748B] bg-slate-50 border border-slate-200 rounded-xl p-4 text-center">
                                   {isAtt
                                     ? tr('No classes assigned to this student yet. Enroll this student in a class before marking attendance.')
-                                    : tr('This student has no classes assigned yet. Select any institute class below to collect fees.')}
+                                    : tr('No classes for this student yet. Tap below to pick a class.')}
                                 </p>
                               ) : (
-                                <div className="space-y-2.5">
+                                <div className="space-y-3">
                                   {enrolledClasses.map((cls) =>
                                     isAtt
                                       ? renderAttendanceClassRow(cls, selectedStudent, true)
@@ -1432,17 +1730,60 @@ export const CardMarkerDashboard: React.FC = () => {
                               )}
                             </div>
 
+                            {!isAtt && (
+                              <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                                <p className="text-sm font-extrabold text-[#0F172A] flex items-center gap-1.5">
+                                  <History className="w-4 h-4 text-emerald-600" />
+                                  {tr('Past Payments')} ({selectedStudentPayments.length})
+                                </p>
+                                {selectedStudentPayments.length === 0 ? (
+                                  <p className="text-xs text-[#64748B] bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+                                    {tr('No payments yet for this student.')}
+                                  </p>
+                                ) : (
+                                  <div className="space-y-2 max-h-60 overflow-y-auto thin-scroll">
+                                    {selectedStudentPayments.slice(0, 12).map((p) => {
+                                      const cls = p.classId ? classById.get(p.classId) : undefined;
+                                      return (
+                                        <div key={p.id} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center justify-between gap-2">
+                                          <div className="min-w-0">
+                                            <p className="text-xs font-bold text-[#0F172A] truncate">{cls?.title || p.category}</p>
+                                            <p className="text-[11px] font-mono-num text-[#64748B]">
+                                              {p.month} · {p.date} · {p.receiptNo}
+                                            </p>
+                                          </div>
+                                          <div className="flex items-center gap-2 shrink-0">
+                                            <span className="text-sm font-black font-mono-num text-emerald-700">{formatLkr(p.amount)}</span>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setReceiptToPrint(p);
+                                                window.setTimeout(() => window.print(), 180);
+                                              }}
+                                              aria-label={tr('Print receipt')}
+                                              className="p-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                                            >
+                                              <Printer className="w-3.5 h-3.5" />
+                                            </button>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
                             {!isAtt && otherClasses.length > 0 && (
                               <div className="space-y-2.5 pt-2 border-t border-slate-100">
                                 <button
                                   type="button"
                                   onClick={() => setShowOtherClasses((v) => !v)}
-                                  className="text-xs font-semibold hover:underline"
-                                  style={{ color: 'var(--theme-accent-ink)' }}
+                                  className="w-full py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-[#334155] hover:bg-slate-100"
                                 >
                                   {showOtherClasses
-                                    ? tr('Hide other institute classes')
-                                    : `${tr('Show other institute classes')} (${otherClasses.length})`}
+                                    ? tr('Hide Other Classes')
+                                    : `${tr('Show Other Classes')} (${otherClasses.length})`}
                                 </button>
                                 {showOtherClasses && (
                                   <div className="space-y-2.5">

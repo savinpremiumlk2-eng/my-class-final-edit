@@ -66,7 +66,7 @@ import {
   OperationType,
 } from '../lib/firebase';
 import { canonicalInstitutionKey, enforceSlicePrimaryKeys } from '../utils/primaryKeys';
-import { getSriLankaTime } from '../utils/logic';
+import { detectUserRoleFromCredentials, getSriLankaTime } from '../utils/logic';
 import {
   appendStaffSecurityLogCloud,
   getPublicCentreStatusCloud,
@@ -317,7 +317,6 @@ export const DEFAULT_SUPPORT_CONFIG: PlatformSupportConfig = {
 interface AppContextValue {
   db: AppDatabase;
   updateDb: (updater: (prev: AppDatabase) => AppDatabase) => void;
-  clearAllData: () => void;
   area: AppArea;
   setArea: (area: AppArea) => void;
   publicPage: PublicPage;
@@ -1745,18 +1744,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
-  const clearAllData = useCallback(() => {
-    const fresh = createEmptyDatabase();
-    setDb(fresh);
-    setSelectedStudentId(null);
-    try {
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-      localStorage.removeItem(LEGACY_DEMO_KEY);
-    } catch {
-      // ignore
-    }
-  }, []);
-
   const pushToast = useCallback((message: string, tone: ToastItem['tone'] = 'success') => {
     const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const translated = translateText(message, languageRef.current);
@@ -1847,12 +1834,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setServerBillingEval(null);
         return false;
       }
+      if (detectUserRoleFromCredentials(targetEmail) === 'platform_owner') {
+        setHoldState(null);
+        setServerBillingEval(null);
+        return false;
+      }
       try {
         const cloudRecord = await getPublicCentreStatusCloud({
           email: targetEmail,
           code: targetCode,
         });
-        const record = cloudRecord
+        let record = cloudRecord
           ? {
               name: cloudRecord.name,
               institutionCode: cloudRecord.institutionCode,
@@ -1866,6 +1858,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 : undefined,
             }
           : null;
+
+        if (!record && auth.currentUser && !staffSessionToken) {
+          try {
+            const billing = await loadOwnerBillingCloud({
+              institutionName: dbRef.current.settings.name,
+              institutionCode: targetCode,
+            });
+            if (billing?.centre) {
+              record = {
+                name: billing.centre.name,
+                institutionCode: billing.centre.institutionCode || targetCode || '',
+                status: billing.centre.status,
+                supportConfig: billing.supportConfig || publicPlatform.supportConfig || DEFAULT_SUPPORT_CONFIG,
+                billingEvaluation: billing.evaluation,
+              };
+            }
+          } catch {
+            // ignore fallback read errors
+          }
+        }
 
         const localPendingCentre = !record
           ? dbRef.current.centres.find(
@@ -1888,6 +1900,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : null);
 
         if (!effectiveRecord) {
+          // Signed-in non-owner institution without an approved active record stays restricted
+          if (auth.currentUser && !staffSessionToken) {
+            setHoldState({
+              institutionName: dbRef.current.settings.name || 'MyClass Institute',
+              institutionCode: targetCode || 'PENDING',
+              status: 'pending',
+              message: 'Your institution registration is waiting for Platform Owner approval and activation.',
+              email: targetEmail,
+              isOverdueSuspension: false,
+              supportConfig: publicPlatform.supportConfig || DEFAULT_SUPPORT_CONFIG,
+            });
+            return true;
+          }
           setHoldState(null);
           setServerBillingEval(null);
           return false;
@@ -1969,12 +1994,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (!data) return null;
       setOwnerBilling(data);
-      if (data.evaluation) {
+      if (data.centre && data.centre.status && data.centre.status !== 'active' && data.centre.status !== 'trial') {
+        setHoldState({
+          institutionName: data.centre.name || dbRef.current.settings.name || 'MyClass Institute',
+          institutionCode: data.centre.institutionCode || (dbRef.current.settings.institutionCode || '').trim() || '',
+          status: data.centre.status,
+          message:
+            data.centre.status === 'suspended'
+              ? 'This institution account has been suspended by the Platform Owner.'
+              : data.centre.status === 'hold'
+              ? 'This institution account is currently on hold.'
+              : 'Your institution registration is waiting for Platform Owner approval and activation.',
+          email: data.centre.email,
+          dueDate: data.evaluation?.dueDate,
+          overdueDays: data.evaluation?.daysOverdue,
+          isOverdueSuspension: false,
+          supportConfig: data.supportConfig || publicPlatform.supportConfig || DEFAULT_SUPPORT_CONFIG,
+        });
+      } else if (data.evaluation) {
         setServerBillingEval(data.evaluation);
         if (data.evaluation.isSuspendedOverdue && data.centre) {
           setHoldState({
             institutionName: data.centre.name || dbRef.current.settings.name || 'MyClass Institute',
-            institutionCode: data.centre.institutionCode || data.centre.id,
+            institutionCode: data.centre.institutionCode || (dbRef.current.settings.institutionCode || '').trim() || '',
             status: 'suspended',
             message: data.evaluation.summary,
             email: data.centre.email,
@@ -2004,12 +2046,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [flushWorkspaceToFirestore, hydrateFromFirestore],
   );
 
-  // Periodically check institution activation & billing status for Owner inside dashboard
+  // Periodically check institution activation & restriction status for all signed-in non-owner areas
   useEffect(() => {
-    if (area === 'dashboard' && firebaseUser && !staffSessionToken) {
+    const isMonitoredArea =
+      area === 'dashboard' || area === 'onboarding' || area === 'teacher' || area === 'portal';
+    if (!isMonitoredArea || !firebaseUser || staffSessionToken) return;
+    if (detectUserRoleFromCredentials(firebaseUser.email || '') === 'platform_owner') return;
+
+    const runCheck = () => {
       void checkInstitutionHold(firebaseUser.email || undefined);
-      void refreshOwnerBilling();
-    }
+      if (area === 'dashboard') {
+        void refreshOwnerBilling();
+      }
+    };
+    runCheck();
+    const timer = window.setInterval(runCheck, 45_000);
+    window.addEventListener('focus', runCheck);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', runCheck);
+    };
   }, [area, firebaseUser, staffSessionToken, checkInstitutionHold, refreshOwnerBilling]);
 
   // Also clear ownerBilling when signed out
@@ -2396,7 +2452,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         db,
         updateDb,
-        clearAllData,
         area,
         setArea,
         publicPage,

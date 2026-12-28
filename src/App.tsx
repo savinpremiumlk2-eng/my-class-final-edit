@@ -52,13 +52,19 @@ const AppRouter: React.FC = () => {
     area === 'portal' ||
     area === 'onboarding';
 
+  const isPlatformOwner = Boolean(
+    firebaseUser && detectUserRoleFromCredentials(firebaseUser.email || '') === 'platform_owner',
+  );
+
   const isHeldArea =
+    !isPlatformOwner &&
     holdState !== null &&
     (area === 'auth' ||
       area === 'dashboard' ||
       area === 'manager' ||
       area === 'teacher' ||
       area === 'card-marker' ||
+      area === 'portal' ||
       area === 'onboarding' ||
       area === 'staff-login');
 

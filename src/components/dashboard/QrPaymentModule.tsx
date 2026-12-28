@@ -5,6 +5,7 @@ import {
   Camera,
   CameraOff,
   CheckCircle2,
+  History,
   Printer,
   ScanLine,
   Search,
@@ -81,6 +82,7 @@ export const QrPaymentModule: React.FC = () => {
   const scanIntervalRef = useRef<number | null>(null);
   const isDetectingRef = useRef(false);
   const scanInputRef = useRef<HTMLInputElement | null>(null);
+  const studentCardRef = useRef<HTMLDivElement | null>(null);
   const lastDecodedRef = useRef<{ code: string; ts: number }>({ code: '', ts: 0 });
   const submittingRef = useRef<Set<string>>(new Set());
 
@@ -97,6 +99,12 @@ export const QrPaymentModule: React.FC = () => {
     for (const c of db.classes) map.set(c.id, c);
     return map;
   }, [db.classes]);
+
+  const teacherById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of db.teachers) map.set(t.id, t.name);
+    return map;
+  }, [db.teachers]);
 
   const monthPaymentMap = useMemo(
     () => buildMonthPaymentLookupMap(db.payments, billingMonth),
@@ -126,6 +134,51 @@ export const QrPaymentModule: React.FC = () => {
     const ids = new Set(activeStudent.enrolledClassIds);
     return db.classes.filter((c) => !ids.has(c.id));
   }, [db.classes, activeStudent]);
+
+  const activeStudentPayments = useMemo(() => {
+    if (!activeStudent) return [];
+    const norm = activeStudent.id.trim().toUpperCase();
+    return db.payments
+      .filter((p) => p.studentId.trim().toUpperCase() === norm && p.status === 'completed')
+      .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+  }, [activeStudent, db.payments]);
+
+  const lastPaymentByClass = useMemo(() => {
+    const map = new Map<string, Payment>();
+    for (const p of activeStudentPayments) {
+      if (p.classId && !map.has(p.classId)) {
+        map.set(p.classId, p);
+      }
+    }
+    return map;
+  }, [activeStudentPayments]);
+
+  const enrolledSummary = useMemo(() => {
+    if (!activeStudent) {
+      return { isFree: false, paidCount: 0, unpaidClasses: [] as ClassItem[], unpaidPayable: [] as ClassItem[], totalDue: 0 };
+    }
+    const discountPct = Math.min(100, Math.max(0, activeStudent.scholarshipDiscountPercent || 0));
+    const isFree = Boolean(activeStudent.freeCard || discountPct >= 100);
+    if (isFree) {
+      return { isFree: true, paidCount: enrolledClasses.length, unpaidClasses: [], unpaidPayable: [], totalDue: 0 };
+    }
+    let paidCount = 0;
+    const unpaidClasses: ClassItem[] = [];
+    const unpaidPayable: ClassItem[] = [];
+    let totalDue = 0;
+    for (const cls of enrolledClasses) {
+      if (monthPaymentMap.has(`${activeStudent.id}::${cls.id}`)) {
+        paidCount += 1;
+      } else {
+        unpaidClasses.push(cls);
+        if (cls.monthlyFee > 0) {
+          unpaidPayable.push(cls);
+          totalDue += Math.max(0, Math.round(cls.monthlyFee * (1 - discountPct / 100)));
+        }
+      }
+    }
+    return { isFree: false, paidCount, unpaidClasses, unpaidPayable, totalDue };
+  }, [activeStudent, enrolledClasses, monthPaymentMap]);
 
   const quickLookupStudents = useMemo(() => {
     const q = lookupQuery.trim();
@@ -241,14 +294,15 @@ export const QrPaymentModule: React.FC = () => {
         isFree || unpaidCount === 0 ? 'success' : 'warning',
         `${student.name} (${student.id})`,
         isFree
-          ? tr('Free Card — monthly fee waived.')
+          ? tr('Free Card — no need to pay.')
           : unpaidCount === 0
-          ? `${tr('All enrolled classes paid for')} ${billingMonth}.`
-          : `${unpaidCount} ${tr(unpaidCount === 1 ? 'unpaid class for' : 'unpaid classes for')} ${billingMonth}.`,
+          ? `${tr('All classes PAID for')} ${billingMonth}.`
+          : `${unpaidCount} ${tr(unpaidCount === 1 ? 'class NOT PAID for' : 'classes NOT PAID for')} ${billingMonth}.`,
       );
-      if (!cameraActive) {
-        window.setTimeout(() => scanInputRef.current?.focus(), 60);
-      }
+      window.setTimeout(() => {
+        studentCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (!cameraActive) scanInputRef.current?.focus();
+      }, 90);
     },
     [billingMonth, cameraActive, db.classes, monthPaymentMap, notify, pushToast, resolveStudent, tr],
   );
@@ -362,6 +416,102 @@ export const QrPaymentModule: React.FC = () => {
       }
     } else {
       notify('warning', tr('Already paid for this month'), `${student.name} · ${cls.title}`);
+    }
+  };
+
+  const collectAllClassFees = (student: Student, classList: ClassItem[]) => {
+    if (student.freeCard || student.scholarshipDiscountPercent >= 100) return;
+    const discountPct = Math.min(100, Math.max(0, student.scholarshipDiscountPercent || 0));
+    const eligible = classList.filter(
+      (c) =>
+        c.monthlyFee > 0 &&
+        !monthPaymentMap.has(`${student.id}::${c.id}`) &&
+        !checkDuplicateMonthlyPayment(db.payments, student.id, c.id, billingMonth),
+    );
+    if (eligible.length === 0) return;
+
+    const batchKey = `batch:${student.id}:${billingMonth}`;
+    if (submittingRef.current.has(batchKey)) return;
+    submittingRef.current.add(batchKey);
+
+    const slToday = getSriLankaDate();
+    const nowTime = getSriLankaTime();
+    const createdPayments: Payment[] = [];
+
+    updateDb((prev) => {
+      let runningPayments = [...prev.payments];
+      let nextAttendance = [...prev.attendance];
+
+      for (const cls of eligible) {
+        if (checkDuplicateMonthlyPayment(runningPayments, student.id, cls.id, billingMonth)) continue;
+        const baseAmount = cls.monthlyFee;
+        const netAmount = Math.max(0, Math.round(baseAmount * (1 - discountPct / 100)));
+        const receiptNo = generateNextReceiptNo(runningPayments, 'REC');
+        const payment: Payment = {
+          id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          receiptNo,
+          studentId: student.id,
+          classId: cls.id,
+          category: 'Monthly',
+          month: billingMonth,
+          amount: netAmount,
+          discount: baseAmount - netAmount,
+          method: payMethod,
+          status: 'completed',
+          cashierName: 'Owner',
+          branchId: student.branchId || cls.branchId || prev.branches[0]?.id || '',
+          date: slToday,
+          time: nowTime,
+          note: 'QR Payment Counter (Pay All)',
+        };
+        runningPayments = [payment, ...runningPayments];
+        createdPayments.push(payment);
+
+        if (
+          alsoMarkAttendance &&
+          isStudentEnrolledInClass(student, cls.id) &&
+          !checkDuplicateAttendance(nextAttendance, student.id, cls.id, slToday)
+        ) {
+          nextAttendance = [
+            {
+              id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              studentId: student.id,
+              classId: cls.id,
+              date: slToday,
+              time: nowTime,
+              status: 'present',
+              method: cameraActive ? 'QR' : 'Manual',
+              station: 'QR Payment Counter',
+            },
+            ...nextAttendance,
+          ];
+        }
+      }
+
+      return { ...prev, payments: runningPayments, attendance: nextAttendance };
+    });
+
+    window.setTimeout(() => submittingRef.current.delete(batchKey), 700);
+
+    if (createdPayments.length > 0) {
+      const totalCollected = createdPayments.reduce((sum, p) => sum + p.amount, 0);
+      const lastPay = createdPayments[createdPayments.length - 1];
+      setReceiptToPrint(lastPay);
+      setLastPaidConfirm({
+        payment: { ...lastPay, amount: totalCollected },
+        studentName: student.name,
+        classTitle: `${createdPayments.length} ${tr('classes paid')}`,
+      });
+      playScanSound('payment', muted);
+      setFeedback({
+        tone: 'success',
+        title: `${tr('PAID ALL')} ${formatLkr(totalCollected)}`,
+        subtitle: `${student.name} · ${createdPayments.length} ${tr('classes')}`,
+      });
+      void flushCloudSyncNow().then((ok) => {
+        if (!ok) pushToast('Payments saved locally. Cloud sync pending.', 'error');
+      });
+      pushToast(`Collected ${formatLkr(totalCollected)} for ${createdPayments.length} classes.`, 'success');
     }
   };
 
@@ -516,59 +666,100 @@ export const QrPaymentModule: React.FC = () => {
 
   const renderClassFeeRow = (cls: ClassItem, student: Student, enrolled: boolean) => {
     const existingPay = monthPaymentMap.get(`${student.id}::${cls.id}`);
+    const lastPay = lastPaymentByClass.get(cls.id);
+    const teacherName = cls.teacherId ? teacherById.get(cls.teacherId) : '';
     const isFree = Boolean(student.freeCard || student.scholarshipDiscountPercent >= 100);
     const discountPct = Math.min(100, Math.max(0, student.scholarshipDiscountPercent || 0));
     const netMonthly = cls.monthlyFee > 0 ? Math.max(0, Math.round(cls.monthlyFee * (1 - discountPct / 100))) : 0;
     const isCustomFee = cls.monthlyFee <= 0;
     const classPass = findActiveGatePass(student, cls.id, today);
 
+    const cardTone = isFree
+      ? 'border-indigo-200 bg-indigo-50/60'
+      : existingPay
+      ? 'border-emerald-400 bg-emerald-50/90'
+      : classPass
+      ? 'border-amber-400 bg-amber-50/70'
+      : 'border-rose-300 bg-rose-50/70';
+
     return (
       <div
         key={cls.id}
-        className="rounded-lg border border-slate-200 bg-[#F8FAFC]/70 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        className={`rounded-2xl border-2 p-4 flex flex-col gap-3 transition-colors ${cardTone}`}
       >
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-xs font-bold truncate" style={{ color: 'var(--theme-primary)' }}>{cls.title}</p>
-            {classPass && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-                <Ticket className="w-3 h-3" /> {classPass.label}
-              </span>
-            )}
-            {!enrolled && (
-              <span className="text-[10px] font-semibold text-[#64748B] bg-slate-200/70 px-1.5 py-0.5 rounded">
-                {tr('Not enrolled')}
-              </span>
-            )}
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {existingPay ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase bg-emerald-600 text-white">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> {tr('PAID')}
+                </span>
+              ) : isFree ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase bg-indigo-600 text-white">
+                  {tr('FREE CARD')}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase bg-rose-600 text-white">
+                  <AlertTriangle className="w-3.5 h-3.5" /> {tr('NOT PAID')}
+                </span>
+              )}
+              {classPass && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-900 bg-amber-200/90 px-2 py-0.5 rounded-full">
+                  <Ticket className="w-3 h-3" /> {classPass.label}
+                </span>
+              )}
+              {!enrolled && (
+                <span className="text-[11px] font-semibold text-slate-700 bg-slate-200 px-2 py-0.5 rounded-full">
+                  {tr('Other Class')}
+                </span>
+              )}
+            </div>
+            <p className="text-base font-extrabold text-[#0F172A] leading-snug">{cls.title}</p>
+            <p className="text-xs font-medium text-[#475569]">
+              {tr(cls.dayOfWeek)}
+              {cls.startTime ? ` · ${cls.startTime}` : ''}
+              {teacherName ? ` · ${teacherName}` : ''}
+            </p>
           </div>
-          <p className="text-[11px] text-[#64748B] mt-0.5">
-            {tr(cls.dayOfWeek)} ·{' '}
-            <span className="font-mono-num">
-              {isCustomFee ? tr('Custom Fee') : formatLkr(cls.monthlyFee)}
-              {discountPct > 0 && discountPct < 100 && !isCustomFee ? ` (-${discountPct}% → ${formatLkr(netMonthly)})` : ''}
-            </span>
-          </p>
+          <div className="text-right shrink-0">
+            <p className={`text-lg sm:text-xl font-black font-mono-num leading-none ${existingPay ? 'text-emerald-800' : isFree ? 'text-indigo-800' : 'text-rose-900'}`}>
+              {isFree ? tr('FREE') : isCustomFee ? tr('Custom') : formatLkr(existingPay ? existingPay.amount : netMonthly)}
+            </p>
+            <p className="text-[11px] font-mono-num text-[#64748B] mt-1">{billingMonth}</p>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {isFree ? (
-            <span className="text-xs font-semibold px-2 py-1" style={{ color: 'var(--theme-accent-ink)' }}>
-              {tr('Free Card (Waived)')}
-            </span>
-          ) : existingPay ? (
+        {/* Simple payment history line for this exact class */}
+        {existingPay ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-200/80">
+            <p className="text-xs font-semibold text-emerald-900 font-mono-num">
+              {tr('Paid on')} {existingPay.date} · {existingPay.receiptNo}
+            </p>
             <button
               type="button"
               onClick={() => {
                 setReceiptToPrint(existingPay);
                 window.setTimeout(() => window.print(), 180);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-[#15803D] hover:bg-emerald-100 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl border-2 border-emerald-600 bg-white text-emerald-800 hover:bg-emerald-100 min-h-[42px]"
             >
-              <Printer className="w-3.5 h-3.5" />
-              {tr('Paid')} · {existingPay.receiptNo}
+              <Printer className="w-4 h-4" />
+              {tr('Receipt')}
             </button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1.5">
+          </div>
+        ) : isFree ? (
+          <p className="text-xs font-semibold text-indigo-800 pt-2 border-t border-indigo-200/80">
+            {tr('Student has a free card — do not collect fee.')}
+          </p>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-rose-200/80">
+            <p className="text-xs font-medium text-[#475569]">
+              {lastPay
+                ? `${tr('Last paid')}: ${lastPay.month} (${formatLkr(lastPay.amount)})`
+                : tr('No past payments for this class')}
+              {discountPct > 0 && discountPct < 100 && !isCustomFee ? ` · -${discountPct}%` : ''}
+            </p>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
               {isCustomFee && (
                 <input
                   type="number"
@@ -576,8 +767,8 @@ export const QrPaymentModule: React.FC = () => {
                   inputMode="numeric"
                   value={customAmounts[cls.id] ?? ''}
                   onChange={(e) => setCustomAmounts((prev) => ({ ...prev, [cls.id]: e.target.value }))}
-                  placeholder={tr('LKR')}
-                  className="w-24 px-2.5 py-1.5 text-xs font-mono-num border border-slate-300 rounded-lg bg-white min-h-[36px]"
+                  placeholder={tr('Enter Rs.')}
+                  className="w-full sm:w-28 px-3 py-2 text-sm font-bold font-mono-num border-2 border-slate-300 rounded-xl bg-white min-h-[48px]"
                 />
               )}
               <button
@@ -586,14 +777,14 @@ export const QrPaymentModule: React.FC = () => {
                   unlockScanAudio();
                   collectClassFee(student, cls);
                 }}
-                className="theme-accent-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold rounded-xl min-h-[48px] whitespace-nowrap shadow-xs"
+                className="inline-flex items-center justify-center gap-2 px-6 py-3 text-base font-black rounded-xl min-h-[52px] bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm whitespace-nowrap"
               >
-                <Wallet className="w-4 h-4" />
-                {isCustomFee ? tr('Collect Fee') : `${tr('Collect')} ${formatLkr(netMonthly)}`}
+                <Wallet className="w-5 h-5" />
+                {isCustomFee ? tr('PAY NOW') : `${tr('PAY')} ${formatLkr(netMonthly)}`}
               </button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     );
   };
@@ -679,6 +870,13 @@ export const QrPaymentModule: React.FC = () => {
                 <p className="text-xs font-semibold text-emerald-900 truncate">
                   {lastPaidConfirm.studentName} · {lastPaidConfirm.classTitle} · {lastPaidConfirm.payment.receiptNo}
                 </p>
+                {activeStudent && (
+                  <p className="text-xs font-extrabold mt-0.5 text-emerald-800">
+                    {enrolledSummary.unpaidClasses.length === 0
+                      ? tr('All classes are now PAID!')
+                      : `${enrolledSummary.unpaidClasses.length} ${tr(enrolledSummary.unpaidClasses.length === 1 ? 'more class left to pay' : 'more classes left to pay')}`}
+                  </p>
+                )}
               </div>
             </div>
             <button
@@ -939,15 +1137,14 @@ export const QrPaymentModule: React.FC = () => {
 
           {/* Selected Student Fee Cards */}
           {activeStudent ? (
-            <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 animate-view-in">
+            <div ref={studentCardRef} className="bg-white border-2 border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 animate-view-in shadow-xs">
               <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100">
                 <div className="flex items-center gap-3 min-w-0">
-                  <Avatar src={activeStudent.photoUrl} name={activeStudent.name} size="md" />
+                  <Avatar src={activeStudent.photoUrl} name={activeStudent.name} size="lg" />
                   <div className="min-w-0">
-                    <p className="text-sm font-bold truncate" style={{ color: 'var(--theme-primary)' }}>{activeStudent.name}</p>
-                    <p className="text-xs font-mono-num text-[#64748B] truncate">
+                    <p className="text-lg font-extrabold truncate text-[#0F172A]">{activeStudent.name}</p>
+                    <p className="text-xs font-mono-num font-semibold text-[#64748B] truncate">
                       {activeStudent.id} · {tr(activeStudent.grade)}
-                      {activeStudent.freeCard ? ` · ${tr('Free Card')}` : activeStudent.scholarshipDiscountPercent > 0 ? ` · ${activeStudent.scholarshipDiscountPercent}% ${tr('Scholarship')}` : ''}
                     </p>
                   </div>
                 </div>
@@ -955,27 +1152,107 @@ export const QrPaymentModule: React.FC = () => {
                   type="button"
                   onClick={() => setSelectedStudentId(null)}
                   aria-label={tr('Clear student')}
-                  className="p-1.5 rounded-lg text-[#64748B] hover:bg-slate-100 shrink-0"
+                  className="p-2 rounded-xl text-[#64748B] hover:bg-slate-100 shrink-0"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-5 h-5" />
                 </button>
               </div>
 
-              {/* Gate passes are strictly per-class and shown inside each class row below */}
+              {/* Big Simple Status Summary */}
+              {enrolledSummary.isFree ? (
+                <div className="rounded-2xl border-2 border-indigo-300 bg-indigo-50 p-4 text-center">
+                  <p className="text-base font-black text-indigo-900">{tr('FREE CARD — NO NEED TO PAY')}</p>
+                  <p className="text-xs font-medium text-indigo-700 mt-0.5">{tr('This student can join all enrolled classes without paying.')}</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-3 text-center">
+                    <p className="text-2xl font-black font-mono-num text-emerald-700 leading-none">{enrolledSummary.paidCount}</p>
+                    <p className="text-xs font-black uppercase text-emerald-900 mt-1">{tr('PAID')}</p>
+                  </div>
+                  <div className={`rounded-2xl border-2 p-3 text-center ${enrolledSummary.unpaidClasses.length > 0 ? 'border-rose-300 bg-rose-50' : 'border-emerald-300 bg-emerald-50'}`}>
+                    <p className={`text-2xl font-black font-mono-num leading-none ${enrolledSummary.unpaidClasses.length > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                      {enrolledSummary.unpaidClasses.length}
+                    </p>
+                    <p className={`text-xs font-black uppercase mt-1 ${enrolledSummary.unpaidClasses.length > 0 ? 'text-rose-900' : 'text-emerald-900'}`}>
+                      {enrolledSummary.unpaidClasses.length > 0 ? tr('NOT PAID') : tr('ALL PAID')}
+                    </p>
+                  </div>
+                </div>
+              )}
 
-              <div className="space-y-2.5">
+              {/* One-tap Pay All button when 2+ unpaid fixed-fee classes */}
+              {!enrolledSummary.isFree && enrolledSummary.unpaidPayable.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockScanAudio();
+                    collectAllClassFees(activeStudent, enrolledSummary.unpaidPayable);
+                  }}
+                  className="w-full min-h-[56px] px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-base inline-flex items-center justify-center gap-2 shadow-sm"
+                >
+                  <Wallet className="w-5 h-5" />
+                  {tr('PAY ALL')} ({enrolledSummary.unpaidPayable.length} {tr('classes')}) — {formatLkr(enrolledSummary.totalDue)}
+                </button>
+              )}
+
+              {/* All Enrolled Classes */}
+              <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <p className="text-xs font-bold" style={{ color: 'var(--theme-primary)' }}>
-                    {tr('Enrolled Classes')} ({enrolledClasses.length})
+                  <p className="text-sm font-extrabold text-[#0F172A]">
+                    {tr('All Classes')} ({enrolledClasses.length})
                   </p>
-                  <span className="text-[11px] font-mono-num text-[#64748B]">{billingMonth}</span>
+                  <span className="text-xs font-mono-num font-bold text-[#475569] bg-slate-100 px-2.5 py-1 rounded-lg">{billingMonth}</span>
                 </div>
                 {enrolledClasses.length === 0 ? (
-                  <p className="text-xs text-[#64748B] bg-slate-50 border border-slate-200 rounded-lg p-3">
-                    {tr('No classes assigned to this student yet. Pick any class below to collect a fee.')}
+                  <p className="text-sm text-[#64748B] bg-slate-50 border border-slate-200 rounded-xl p-4 text-center">
+                    {tr('No classes for this student yet. Tap below to pick a class.')}
                   </p>
                 ) : (
                   enrolledClasses.map((cls) => renderClassFeeRow(cls, activeStudent, true))
+                )}
+              </div>
+
+              {/* Past Payments for this student */}
+              <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                <p className="text-sm font-extrabold text-[#0F172A] flex items-center gap-1.5">
+                  <History className="w-4 h-4 text-emerald-600" />
+                  {tr('Past Payments')} ({activeStudentPayments.length})
+                </p>
+                {activeStudentPayments.length === 0 ? (
+                  <p className="text-xs text-[#64748B] bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+                    {tr('No payments yet for this student.')}
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-60 overflow-y-auto thin-scroll">
+                    {activeStudentPayments.slice(0, 12).map((p) => {
+                      const cls = p.classId ? classById.get(p.classId) : undefined;
+                      return (
+                        <div key={p.id} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#0F172A] truncate">{cls?.title || p.category}</p>
+                            <p className="text-[11px] font-mono-num text-[#64748B]">
+                              {p.month} · {p.date} · {p.receiptNo}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-sm font-black font-mono-num text-emerald-700">{formatLkr(p.amount)}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReceiptToPrint(p);
+                                window.setTimeout(() => window.print(), 180);
+                              }}
+                              aria-label={tr('Print receipt')}
+                              className="p-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 
@@ -984,13 +1261,12 @@ export const QrPaymentModule: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowOtherClasses((v) => !v)}
-                    className="text-xs font-semibold hover:underline"
-                    style={{ color: 'var(--theme-accent-ink)' }}
+                    className="w-full py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-[#334155] hover:bg-slate-100"
                   >
-                    {showOtherClasses ? tr('Hide other classes') : `${tr('Show other classes')} (${otherClasses.length})`}
+                    {showOtherClasses ? tr('Hide Other Classes') : `${tr('Show Other Classes')} (${otherClasses.length})`}
                   </button>
                   {showOtherClasses && (
-                    <div className="space-y-2 max-h-60 overflow-y-auto thin-scroll">
+                    <div className="space-y-2.5 max-h-72 overflow-y-auto thin-scroll">
                       {otherClasses.map((cls) => renderClassFeeRow(cls, activeStudent, false))}
                     </div>
                   )}

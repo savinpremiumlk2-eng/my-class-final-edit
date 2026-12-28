@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ClipboardCheck, CreditCard, Printer, RefreshCcw, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
+import { Check, ClipboardCheck, CreditCard, Printer, ShieldCheck, Volume2, VolumeX } from 'lucide-react';
 import { useApp } from '../../data/dataService';
-import { ConfirmDialog } from '../ui/SharedUI';
 import { LanguageToggle, ThemePaletteGrid } from '../ui/ThemeLangControls';
 import { CARD_THEMES, type CardThemeId } from '../ui/StudentIdCard';
 import { deriveInstitutionIdPrefix, formatStudentIdByStyle, generateInstitutionCode } from '../../utils/logic';
@@ -21,7 +20,6 @@ export const SettingsModule: React.FC = () => {
     db,
     updateDb,
     flushCloudSyncNow,
-    clearAllData,
     pushToast,
     language,
     themePreference,
@@ -35,7 +33,6 @@ export const SettingsModule: React.FC = () => {
   } = useApp();
   const [draft, setDraft] = useState(db.settings);
   const [dirty, setDirty] = useState(false);
-  const [resetOpen, setResetOpen] = useState(false);
 
   useEffect(() => {
     if (!dirty) {
@@ -525,14 +522,7 @@ export const SettingsModule: React.FC = () => {
           <label className="flex items-center gap-2"><input type="checkbox" checked={draft.whatsappEnabled} onChange={(e) => updateDraft({ whatsappEnabled: e.target.checked })} /> {tr('Enable WhatsApp Template Option')}</label>
         </div>
 
-        <div className="flex flex-wrap justify-between items-center gap-3 pt-4 border-t border-slate-200">
-          <button
-            type="button"
-            onClick={() => setResetOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#DC2626] border border-red-200 hover:bg-red-50 rounded-lg"
-          >
-            <RefreshCcw className="w-3.5 h-3.5" /> {tr('Clear All Local Data')}
-          </button>
+        <div className="flex flex-wrap justify-end items-center gap-3 pt-4 border-t border-slate-200">
           <button type="submit" className="px-5 py-2 text-sm font-semibold text-white theme-accent-btn rounded-lg">
             {tr('Save Settings')}
           </button>
@@ -548,18 +538,6 @@ export const SettingsModule: React.FC = () => {
           </p>
         </div>
       </div>
-
-      <ConfirmDialog
-        open={resetOpen}
-        onClose={() => setResetOpen(false)}
-        onConfirm={() => {
-          clearAllData();
-          pushToast('All local workspace data cleared.', 'info');
-        }}
-        title="Clear All Local Data"
-        description="This permanently removes all students, classes, attendance, payments, and settings stored in this browser."
-        confirmLabel="Clear Data"
-      />
     </div>
   );
 };

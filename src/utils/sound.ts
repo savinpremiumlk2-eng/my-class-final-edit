@@ -109,15 +109,19 @@ export function playScanSound(kind: 'success' | 'warning' | 'error' | 'payment',
   }
 }
 
-/** Speaks "Not paid" aloud (with a short alert-tone fallback if speech synthesis is unavailable). */
+/** Plays a loud red alert tone and speaks "Not paid!" aloud clearly. */
 export function speakNotPaid(muted = false): void {
   if (muted || typeof window === 'undefined') return;
   try {
+    // Sharp unmistakable double buzz so it cuts through noisy classrooms immediately
+    playTone(230, 0, 0.16, 'sawtooth', 0.34);
+    playTone(185, 0.17, 0.22, 'sawtooth', 0.36);
+
     if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') {
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance('Not paid');
+      const utterance = new SpeechSynthesisUtterance('Not paid!');
       utterance.lang = 'en-US';
-      utterance.rate = 1.05;
+      utterance.rate = 0.92;
       utterance.pitch = 1.0;
       utterance.volume = 1;
       window.setTimeout(() => {
@@ -126,10 +130,9 @@ export function speakNotPaid(muted = false): void {
         } catch {
           // ignore speech playback errors on restricted devices
         }
-      }, 180);
+      }, 220);
     } else {
-      playTone(440, 0.18, 0.14, 'triangle', 0.28);
-      playTone(330, 0.34, 0.2, 'triangle', 0.28);
+      playTone(160, 0.42, 0.24, 'sawtooth', 0.34);
     }
   } catch {
     // Ignore audio errors on restricted devices
