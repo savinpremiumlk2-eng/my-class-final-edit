@@ -33,6 +33,7 @@ import {
   checkDuplicateAttendance,
   checkDuplicateMonthlyPayment,
   deriveInstitutionIdPrefix,
+  findActiveGatePass,
   formatLkr,
   generateNextReceiptNo,
   getSriLankaDate,
@@ -42,7 +43,7 @@ import {
   matchesStudentSearch,
   resolveStudentByCodeOrShortNumber,
 } from '../../utils/logic';
-import { playScanSound } from '../../utils/sound';
+import { playScanSound, speakNotPaid, unlockScanAudio } from '../../utils/sound';
 import type { AttendanceRecord, CashHandover, ClassItem, Payment, Student } from '../../types';
 import { Avatar, BrandLogo, EmptyState, Modal, Pagination, StatusLabel } from '../ui/SharedUI';
 import { BottomNavBar } from '../ui/BottomNavBar';
@@ -105,6 +106,7 @@ export const CardMarkerDashboard: React.FC = () => {
   const [secondsLeft, setSecondsLeft] = useState(0);
 
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -116,6 +118,11 @@ export const CardMarkerDashboard: React.FC = () => {
 
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+  const [lastPaidConfirm, setLastPaidConfirm] = useState<{
+    payment: Payment;
+    studentName: string;
+    classTitle: string;
+  } | null>(null);
   const [receiptToPrint, setReceiptToPrint] = useState<Payment | null>(null);
   const [handoverOpen, setHandoverOpen] = useState(false);
   const [handoverNotes, setHandoverNotes] = useState('');
@@ -253,6 +260,40 @@ export const CardMarkerDashboard: React.FC = () => {
 
   useEffect(() => () => stopCamera(), [stopCamera]);
 
+  // Attach stream after <video> mounts to prevent blue/blank camera screen
+  useEffect(() => {
+    if (!cameraActive) {
+      setCameraReady(false);
+      return;
+    }
+    const videoEl = videoRef.current;
+    const stream = streamRef.current;
+    if (!videoEl || !stream) return;
+
+    videoEl.srcObject = stream;
+    const onReady = () => setCameraReady(true);
+    videoEl.addEventListener('loadedmetadata', onReady);
+    videoEl.addEventListener('playing', onReady);
+    const playPromise = videoEl.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        setCameraError(tr('Tap the camera preview or allow autoplay to show live video.'));
+      });
+    }
+    const track = stream.getVideoTracks()[0];
+    const onEnded = () => {
+      stopCamera();
+      setCameraError(tr('Camera stopped. Tap Turn Camera On to reconnect.'));
+    };
+    if (track) track.addEventListener('ended', onEnded);
+
+    return () => {
+      videoEl.removeEventListener('loadedmetadata', onReady);
+      videoEl.removeEventListener('playing', onReady);
+      if (track) track.removeEventListener('ended', onEnded);
+    };
+  }, [cameraActive, stopCamera, tr]);
+
   const getTodayAttendanceRecord = useCallback(
     (studentId: string, classId: string) =>
       todayAttendanceMap.get(`${studentId}::${classId}::${today}`) ?? null,
@@ -289,6 +330,22 @@ export const CardMarkerDashboard: React.FC = () => {
           resetAutoClearTimer();
           return;
         }
+        const discountPct = Math.min(100, Math.max(0, student.scholarshipDiscountPercent || 0));
+        const isFree = Boolean(student.freeCard || discountPct >= 100);
+        const isPaid = Boolean(getCurrentMonthPayment(student.id, cls.id));
+        const activePass = findActiveGatePass(student, cls.id, scanDate);
+        if (!isFree && !isPaid && !activePass) {
+          playScanSound('warning', muted);
+          speakNotPaid(muted);
+          notifyResult(
+            'warning',
+            tr('Unpaid — Entry Blocked'),
+            `${student.name} · ${cls.title} (${tr('Collect fee in QR Payment tab')})`,
+          );
+          setAutoClearDeadline(null);
+          setSecondsLeft(0);
+          return;
+        }
         const record: AttendanceRecord = {
           id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           studentId: student.id,
@@ -298,6 +355,7 @@ export const CardMarkerDashboard: React.FC = () => {
           status: 'present',
           method: cameraActive ? 'QR' : 'Manual',
           station: staffAccount?.displayName || 'Card Marker',
+          ...(activePass ? { gatePassId: activePass.id } : {}),
         };
         const nextAttendance = [record, ...attendance];
         const mergedAttendance = (await saveStaffWorkspaceSliceCloud(
@@ -314,7 +372,7 @@ export const CardMarkerDashboard: React.FC = () => {
         }
         notifyResult(
           'success',
-          tr('Marked Present'),
+          activePass ? `${tr('Marked Present')} (${activePass.label})` : tr('Marked Present'),
           `${student.name} · ${cls.title}`,
         );
         resetAutoClearTimer();
@@ -330,6 +388,8 @@ export const CardMarkerDashboard: React.FC = () => {
     [
       attendance,
       cameraActive,
+      getCurrentMonthPayment,
+      muted,
       notifyResult,
       pushToast,
       resetAutoClearTimer,
@@ -427,12 +487,18 @@ export const CardMarkerDashboard: React.FC = () => {
         });
         setStaffWorkspace({ ...staffWorkspace, payments: mergedPayments, attendance: nextAttendance });
         setReceiptToPrint(payment);
+        setLastPaidConfirm({
+          payment,
+          studentName: student.name,
+          classTitle: cls.title,
+        });
         setCustomAmounts((prev) => ({ ...prev, [cls.id]: '' }));
-        notifyResult(
-          'success',
-          `${tr('Paid')} ${formatLkr(payment.amount)} (${payment.receiptNo})`,
-          `${student.name} · ${cls.title}${canAutoMarkAtt ? ` · ${tr('Attendance marked')}` : ''}`,
-        );
+        playScanSound('payment', muted);
+        setFeedback({
+          tone: 'success',
+          title: `${tr('PAID')} ${formatLkr(payment.amount)} (${payment.receiptNo})`,
+          subtitle: `${student.name} · ${cls.title}${canAutoMarkAtt ? ` · ${tr('Attendance marked')}` : ''}`,
+        });
         pushToast(`Collected ${formatLkr(payment.amount)} (${payment.receiptNo}).`, 'success');
         if (autoPrint) {
           window.setTimeout(() => window.print(), 280);
@@ -544,17 +610,23 @@ export const CardMarkerDashboard: React.FC = () => {
   };
 
   const toggleCamera = async () => {
+    unlockScanAudio();
     if (cameraActive) {
       stopCamera();
       return;
     }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError(tr('Camera unavailable in this browser. Use the Student ID input or search list below.'));
+      return;
+    }
     try {
       setCameraError('');
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      setCameraReady(false);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
       setCameraActive(true);
 
       const BarcodeDetectorCtor = (window as unknown as {
@@ -583,10 +655,11 @@ export const CardMarkerDashboard: React.FC = () => {
           } finally {
             isDetectingRef.current = false;
           }
-        }, 320);
+        }, 280);
       }
     } catch {
-      setCameraError(tr('Camera unavailable. Use the Student ID input or search list below.'));
+      stopCamera();
+      setCameraError(tr('Camera permission denied or unavailable. Allow camera access and tap Turn Camera On.'));
     }
   };
 
@@ -788,29 +861,59 @@ export const CardMarkerDashboard: React.FC = () => {
           </p>
         </div>
 
-        <div className="shrink-0">
-          {attRec ? (
-            <button
-              type="button"
-              onClick={() => void handleUndo('attendance', attRec.id)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-[#15803D] hover:bg-emerald-100 whitespace-nowrap"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {tr('Present')} ({attRec.time})
-              <RotateCcw className="w-3 h-3 ml-0.5 opacity-70" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={Boolean(busyKey)}
-              onClick={() => void handleMarkAttendance(student, cls)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg text-white hover:opacity-90 disabled:opacity-60 whitespace-nowrap min-h-[38px]"
-              style={{ backgroundColor: 'var(--theme-primary)' }}
-            >
-              <ClipboardCheck className="w-3.5 h-3.5" />
-              {isAttBusy ? tr('Marking...') : tr('Mark Present')}
-            </button>
-          )}
+        <div className="shrink-0 flex flex-wrap items-center gap-2">
+          {(() => {
+            const disc = Math.min(100, Math.max(0, student.scholarshipDiscountPercent || 0));
+            const isFree = Boolean(student.freeCard || disc >= 100);
+            const isPaid = Boolean(getCurrentMonthPayment(student.id, cls.id));
+            const classPass = findActiveGatePass(student, cls.id, today);
+            const needsPay = !isFree && !isPaid && !classPass && !attRec;
+            if (attRec) {
+              return (
+                <button
+                  type="button"
+                  onClick={() => void handleUndo('attendance', attRec.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-[#15803D] hover:bg-emerald-100 whitespace-nowrap"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {tr('Present')} ({attRec.time})
+                  <RotateCcw className="w-3 h-3 ml-0.5 opacity-70" />
+                </button>
+              );
+            }
+            if (needsPay) {
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockScanAudio();
+                    setSection('payment');
+                    setClassFilterId(cls.id);
+                    setSelectedStudentId(student.id);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-extrabold rounded-xl bg-amber-600 hover:bg-amber-700 text-white whitespace-nowrap min-h-[42px] shadow-xs"
+                >
+                  <Wallet className="w-4 h-4" />
+                  {tr('Unpaid — Collect Fee')}
+                </button>
+              );
+            }
+            return (
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() => {
+                  unlockScanAudio();
+                  void handleMarkAttendance(student, cls);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg text-white hover:opacity-90 disabled:opacity-60 whitespace-nowrap min-h-[40px]"
+                style={{ backgroundColor: 'var(--theme-primary)' }}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                {isAttBusy ? tr('Marking...') : classPass ? `${tr('Mark Present')} (${tr('Pass')})` : tr('Mark Present')}
+              </button>
+            );
+          })()}
         </div>
       </div>
     );
@@ -886,15 +989,18 @@ export const CardMarkerDashboard: React.FC = () => {
               <button
                 type="button"
                 disabled={Boolean(busyKey)}
-                onClick={() => void handleCollectFee(student, cls)}
-                className="theme-accent-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg disabled:opacity-60 whitespace-nowrap min-h-[38px]"
+                onClick={() => {
+                  unlockScanAudio();
+                  void handleCollectFee(student, cls);
+                }}
+                className="theme-accent-btn inline-flex items-center gap-2 px-5 py-2.5 text-sm font-extrabold rounded-xl disabled:opacity-60 whitespace-nowrap min-h-[48px] shadow-xs"
               >
-                <Wallet className="w-3.5 h-3.5" />
+                <Wallet className="w-4 h-4" />
                 {isPayBusy
                   ? tr('Processing...')
                   : isCustomFee
                   ? tr('Record Payment')
-                  : `${tr('Pay')} ${formatLkr(netMonthly)}`}
+                  : `${tr('Collect')} ${formatLkr(netMonthly)}`}
               </button>
             </div>
           )}
@@ -1035,8 +1141,67 @@ export const CardMarkerDashboard: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Bold Payment Received Confirmation Card */}
+                {!isAtt && lastPaidConfirm && (
+                  <div className="rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4 sm:p-5 space-y-3 shadow-sm">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                          <CheckCircle2 className="w-7 h-7" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-black uppercase tracking-wider text-emerald-800">
+                            {tr('Payment Received')}
+                          </p>
+                          <p className="text-2xl sm:text-3xl font-black font-mono-num text-emerald-950 leading-tight">
+                            {formatLkr(lastPaidConfirm.payment.amount)}
+                          </p>
+                          <p className="text-xs font-semibold text-emerald-900 truncate">
+                            {lastPaidConfirm.studentName} · {lastPaidConfirm.classTitle} · {lastPaidConfirm.payment.receiptNo}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLastPaidConfirm(null)}
+                        aria-label={tr('Dismiss')}
+                        className="p-1.5 rounded-lg text-emerald-800 hover:bg-emerald-100 shrink-0"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReceiptToPrint(lastPaidConfirm.payment);
+                          window.setTimeout(() => window.print(), 180);
+                        }}
+                        className="min-h-[48px] px-4 py-2.5 rounded-xl bg-white border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-100 font-bold text-sm inline-flex items-center justify-center gap-2"
+                      >
+                        <Printer className="w-4 h-4" />
+                        {tr('Print Receipt')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLastPaidConfirm(null);
+                          setSelectedStudentId(null);
+                          setManualInput('');
+                          setFeedback(null);
+                          focusScannerInput();
+                        }}
+                        className="min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2"
+                      >
+                        <QrCode className="w-4 h-4" />
+                        {tr('Scan Next Student')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Feedback Banner */}
-                {feedback && (
+                {feedback && (!lastPaidConfirm || isAtt) && (
                   <div
                     className={`rounded-xl border px-4 py-3 flex items-center justify-between gap-3 ${
                       feedback.tone === 'success'
@@ -1139,40 +1304,46 @@ export const CardMarkerDashboard: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Optional Camera Scanner — hide Enable button while camera is active */}
-                      {!cameraActive && (
-                        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void toggleCamera()}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white rounded-xl hover:opacity-90 min-h-[38px]"
-                            style={{ backgroundColor: 'var(--theme-primary)' }}
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            {tr('Enable Camera')}
-                          </button>
-                          <span className="text-[11px] text-[#64748B]">
-                            {tr('USB · QR · 4-digit ID')}
-                          </span>
-                        </div>
-                      )}
+                      {/* Prominent Turn Camera On / Off button (always visible) */}
+                      <div className="pt-2 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => void toggleCamera()}
+                          className={`w-full min-h-[48px] px-4 py-2.5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors shadow-xs ${
+                            cameraActive
+                              ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                              : 'bg-[#10233F] hover:opacity-95 text-white'
+                          }`}
+                        >
+                          {cameraActive ? (
+                            <>
+                              <CameraOff className="w-5 h-5" />
+                              {tr('Turn Camera Off')}
+                            </>
+                          ) : (
+                            <>
+                              <Camera className="w-5 h-5" />
+                              {tr('Turn Camera On (QR Scanner)')}
+                            </>
+                          )}
+                        </button>
+                      </div>
 
                       {cameraActive && (
-                        <div className="rounded-xl overflow-hidden bg-slate-900 aspect-[4/3] sm:aspect-video relative">
+                        <div className="rounded-2xl overflow-hidden bg-black aspect-[3/4] sm:aspect-video min-h-[300px] sm:min-h-[340px] relative border-2 border-slate-900">
                           <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
-                          <button
-                            type="button"
-                            onClick={stopCamera}
-                            className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-black/65 hover:bg-red-600 text-white text-[11px] font-bold backdrop-blur-sm"
-                          >
-                            <CameraOff className="w-3.5 h-3.5" /> {tr('Stop')}
-                          </button>
+                          {!cameraReady && (
+                            <div className="absolute inset-0 bg-black/80 text-white flex flex-col items-center justify-center gap-2 text-xs font-semibold">
+                              <Camera className="w-8 h-8 opacity-80 animate-pulse" />
+                              <span>{tr('Starting camera...')}</span>
+                            </div>
+                          )}
                           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                            <div className="w-36 h-36 sm:w-44 sm:h-44 relative">
-                              <span className="absolute top-0 left-0 w-5 h-5 border-t-4 border-l-4 border-sky-400 rounded-tl-lg" />
-                              <span className="absolute top-0 right-0 w-5 h-5 border-t-4 border-r-4 border-sky-400 rounded-tr-lg" />
-                              <span className="absolute bottom-0 left-0 w-5 h-5 border-b-4 border-l-4 border-sky-400 rounded-bl-lg" />
-                              <span className="absolute bottom-0 right-0 w-5 h-5 border-b-4 border-r-4 border-sky-400 rounded-br-lg" />
+                            <div className="w-52 h-52 sm:w-56 sm:h-56 relative">
+                              <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
+                              <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl" />
+                              <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />
+                              <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-emerald-400 rounded-br-xl" />
                             </div>
                           </div>
                         </div>

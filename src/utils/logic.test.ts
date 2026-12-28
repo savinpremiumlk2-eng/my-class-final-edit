@@ -28,6 +28,8 @@ import {
   findDuplicateStudentGroups,
   generateSecureCardToken,
   validateSriLankanPhone,
+  normalizeSriLankanPhone,
+  findActiveGatePass,
   validateEmail,
   csvEscape,
   detectUserRoleFromCredentials,
@@ -261,3 +263,57 @@ test('checkDuplicateMonthlyPayment blocks repeat completed Monthly payments for 
   assert.equal(checkDuplicateMonthlyPayment(payments, 'MC-MYC-0001', 'cls-2', '2026-12'), false);
   assert.equal(checkDuplicateMonthlyPayment(payments, 'MC-MYC-0001', 'cls-3', '2026-12'), false);
 });
+
+test('normalizeSriLankanPhone and validateSriLankanPhone accept numbers missing leading 0', () => {
+  assert.equal(validateSriLankanPhone('771234567'), true);
+  assert.equal(validateSriLankanPhone('0771234567'), true);
+  assert.equal(validateSriLankanPhone('94771234567'), true);
+  assert.equal(validateSriLankanPhone('+94 77 123 4567'), true);
+  assert.equal(validateSriLankanPhone('01234'), false);
+  assert.equal(validateSriLankanPhone('077123456789'), false);
+  assert.equal(validateSriLankanPhone('abc'), false);
+
+  assert.equal(normalizeSriLankanPhone('771234567'), '0771234567');
+  assert.equal(normalizeSriLankanPhone('0771234567'), '0771234567');
+  assert.equal(normalizeSriLankanPhone('94771234567'), '0771234567');
+  assert.equal(normalizeSriLankanPhone(''), '');
+});
+
+test('findActiveGatePass only matches the exact assigned class and exact date for one_day passes', () => {
+  const student = {
+    gatePasses: [
+      {
+        id: 'pass-1',
+        studentId: 'MC-2026-001',
+        passType: 'one_day' as const,
+        label: '1-Day Free Pass',
+        classId: 'cls-1',
+        reason: 'Approved 1-day pass',
+        validFrom: '2026-12-28',
+        validUntil: '2026-12-28',
+        issuedBy: 'Owner',
+        issuedAt: '2026-12-28T08:00:00Z',
+        status: 'active' as const,
+      },
+      {
+        id: 'pass-legacy-no-class',
+        studentId: 'MC-2026-001',
+        passType: 'one_day' as const,
+        label: '1-Day Free Pass',
+        reason: 'Legacy missing class',
+        validFrom: '2026-12-28',
+        validUntil: '2026-12-28',
+        issuedBy: 'Owner',
+        issuedAt: '2026-12-28T08:00:00Z',
+        status: 'active' as const,
+      },
+    ],
+  };
+
+  assert.equal(findActiveGatePass(student, 'cls-1', '2026-12-28')?.id, 'pass-1');
+  assert.equal(findActiveGatePass(student, 'cls-2', '2026-12-28'), undefined);
+  assert.equal(findActiveGatePass(student, 'cls-1', '2026-12-29'), undefined);
+  assert.equal(findActiveGatePass(student, 'all', '2026-12-28'), undefined);
+  assert.equal(findActiveGatePass(student, undefined, '2026-12-28'), undefined);
+});
+

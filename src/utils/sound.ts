@@ -1,46 +1,108 @@
 let sharedAudioCtx: AudioContext | null = null;
+let autoUnlockBound = false;
 
-function getAudioContext(): AudioContext | null {
+function ensureAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
-  const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  const Ctx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctx) return null;
   if (!sharedAudioCtx) {
     sharedAudioCtx = new Ctx();
   }
-  if (sharedAudioCtx.state === 'suspended') {
-    void sharedAudioCtx.resume().catch(() => {});
-  }
   return sharedAudioCtx;
 }
 
-function playTone(freq: number, startOffset: number, duration: number, type: OscillatorType = 'sine', gainPeak = 0.18): void {
-  const ctx = getAudioContext();
-  if (!ctx) return;
-  const now = ctx.currentTime + startOffset;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, now);
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.015);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(now);
-  osc.stop(now + duration + 0.02);
+/** Unlocks Web Audio on mobile browsers inside a user gesture (tap / click / keydown). */
+export function unlockScanAudio(): void {
+  try {
+    const ctx = ensureAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+    // Play a tiny silent buffer so iOS Safari / Android Chrome fully unlocks the audio route.
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start(0);
+  } catch {
+    // Ignore audio errors on restricted devices
+  }
 }
 
-export function playScanSound(kind: 'success' | 'warning' | 'error', muted = false): void {
+function bindAutoUnlockOnce(): void {
+  if (autoUnlockBound || typeof window === 'undefined') return;
+  autoUnlockBound = true;
+  const handler = () => {
+    unlockScanAudio();
+    if (sharedAudioCtx && sharedAudioCtx.state === 'running') {
+      window.removeEventListener('pointerdown', handler, true);
+      window.removeEventListener('touchstart', handler, true);
+      window.removeEventListener('keydown', handler, true);
+    }
+  };
+  window.addEventListener('pointerdown', handler, true);
+  window.addEventListener('touchstart', handler, true);
+  window.addEventListener('keydown', handler, true);
+}
+
+bindAutoUnlockOnce();
+
+function playTone(
+  freq: number,
+  startOffset: number,
+  duration: number,
+  type: OscillatorType = 'sine',
+  gainPeak = 0.28,
+): void {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  const startNow = () => {
+    try {
+      const now = ctx.currentTime + startOffset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(gainPeak, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.03);
+    } catch {
+      // Ignore audio errors on restricted devices
+    }
+  };
+
+  if (ctx.state === 'suspended') {
+    void ctx.resume().then(startNow).catch(() => {});
+  } else {
+    startNow();
+  }
+}
+
+export function playScanSound(kind: 'success' | 'warning' | 'error' | 'payment', muted = false): void {
   if (muted) return;
   try {
     if (kind === 'success') {
-      playTone(880, 0, 0.11, 'sine', 0.2);
-      playTone(1320, 0.1, 0.16, 'sine', 0.22);
+      // Crisp barcode-scanner style double beep that cuts through classroom noise
+      playTone(1046.5, 0, 0.095, 'triangle', 0.3);
+      playTone(1568, 0.095, 0.14, 'sine', 0.32);
+    } else if (kind === 'payment') {
+      // Bright ascending 3-note chime for confirmed fee payments
+      playTone(880, 0, 0.09, 'triangle', 0.28);
+      playTone(1174.66, 0.085, 0.09, 'triangle', 0.3);
+      playTone(1568, 0.17, 0.2, 'sine', 0.32);
     } else if (kind === 'warning') {
-      playTone(540, 0, 0.12, 'triangle', 0.2);
-      playTone(540, 0.15, 0.14, 'triangle', 0.2);
+      playTone(520, 0, 0.13, 'triangle', 0.28);
+      playTone(440, 0.15, 0.16, 'triangle', 0.28);
     } else {
-      playTone(220, 0, 0.28, 'sawtooth', 0.16);
+      playTone(210, 0, 0.18, 'sawtooth', 0.22);
+      playTone(170, 0.19, 0.24, 'sawtooth', 0.22);
     }
   } catch {
     // Ignore audio errors on restricted devices
@@ -66,11 +128,10 @@ export function speakNotPaid(muted = false): void {
         }
       }, 180);
     } else {
-      playTone(440, 0.18, 0.14, 'triangle', 0.22);
-      playTone(330, 0.34, 0.2, 'triangle', 0.22);
+      playTone(440, 0.18, 0.14, 'triangle', 0.28);
+      playTone(330, 0.34, 0.2, 'triangle', 0.28);
     }
   } catch {
     // Ignore audio errors on restricted devices
   }
 }
-

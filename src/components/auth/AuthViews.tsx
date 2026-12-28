@@ -8,6 +8,7 @@ import {
   detectUserRoleFromCredentials,
   deriveInstitutionIdPrefix,
   generateInstitutionCode,
+  normalizeSriLankanPhone,
   validateEmail,
   validateSriLankanPhone,
 } from '../../utils/logic';
@@ -64,12 +65,14 @@ export const AuthView: React.FC = () => {
     tr,
     setOwnerSessionToken,
     loginStaff,
+    checkInstitutionHold,
   } = useApp();
 
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
+  const [showRegPw, setShowRegPw] = useState(false);
   const remember = keepSignedIn;
   const setRemember = setKeepSignedIn;
   const [error, setError] = useState('');
@@ -357,40 +360,45 @@ export const AuthView: React.FC = () => {
       const idPrefix = deriveInstitutionIdPrefix({ institutionCode, name: reg.centreName.trim() });
       setAssignedInstCode(institutionCode);
 
+      const normalizedPhone = normalizeSriLankanPhone(reg.phone);
+      const emailLower = reg.email.trim().toLowerCase();
+
       if (userCred?.uid) {
-        void registerOrSyncPublicCentreCloud({
-          ownerUid: userCred.uid,
-          email: reg.email.trim().toLowerCase(),
-          name: reg.centreName.trim(),
-          institutionCode,
-          ownerName: reg.ownerName.trim(),
-          phone: reg.phone.trim(),
-          province: reg.province,
-          district: reg.district.trim(),
-          planId: selectedPlan?.id ?? 'plan-basic',
-          billingCycle: reg.billingCycle,
-          status: 'active',
-          joinedDate: today,
-        });
-        void registerPlatformCentreCloud({
-          ownerUid: userCred.uid,
-          email: reg.email.trim().toLowerCase(),
-          name: reg.centreName.trim(),
-          institutionCode,
-          ownerName: reg.ownerName.trim(),
-          phone: reg.phone.trim(),
-          province: reg.province,
-          district: reg.district.trim(),
-          planId: selectedPlan?.id ?? 'plan-basic',
-          billingCycle: reg.billingCycle,
-          status: 'active',
-        });
+        await Promise.allSettled([
+          registerOrSyncPublicCentreCloud({
+            ownerUid: userCred.uid,
+            email: emailLower,
+            name: reg.centreName.trim(),
+            institutionCode,
+            ownerName: reg.ownerName.trim(),
+            phone: normalizedPhone,
+            province: reg.province,
+            district: reg.district.trim(),
+            planId: selectedPlan?.id ?? 'plan-basic',
+            billingCycle: reg.billingCycle,
+            status: 'pending',
+            joinedDate: today,
+          }),
+          registerPlatformCentreCloud({
+            ownerUid: userCred.uid,
+            email: emailLower,
+            name: reg.centreName.trim(),
+            institutionCode,
+            ownerName: reg.ownerName.trim(),
+            phone: normalizedPhone,
+            province: reg.province,
+            district: reg.district.trim(),
+            planId: selectedPlan?.id ?? 'plan-basic',
+            billingCycle: reg.billingCycle,
+            status: 'pending',
+          }),
+        ]);
       }
 
       const nextSettings = {
         name: reg.centreName.trim(),
         email: reg.email.trim(),
-        phone: reg.phone.trim(),
+        phone: normalizedPhone,
         province: reg.province,
         district: reg.district.trim(),
         address: reg.address.trim(),
@@ -400,7 +408,7 @@ export const AuthView: React.FC = () => {
       const nextPublicSite = {
         instituteName: reg.centreName.trim(),
         email: reg.email.trim(),
-        phone: reg.phone.trim(),
+        phone: normalizedPhone,
         address: reg.address.trim(),
       };
       const nextCentre = {
@@ -409,7 +417,7 @@ export const AuthView: React.FC = () => {
         name: reg.centreName.trim(),
         ownerName: reg.ownerName.trim(),
         email: reg.email.trim(),
-        phone: reg.phone.trim(),
+        phone: normalizedPhone,
         province: reg.province,
         district: reg.district.trim(),
         planId: selectedPlan?.id ?? 'unassigned',
@@ -451,8 +459,9 @@ export const AuthView: React.FC = () => {
         centres: [nextCentre, ...prev.centres],
       }));
 
+      await checkInstitutionHold(emailLower);
       setRegSubmitted(true);
-      pushToast(`Centre registered! Institute ID: ${institutionCode}`, 'success');
+      pushToast(`Centre registered! Waiting for Platform Owner activation (${institutionCode}).`, 'success');
     } catch (err) {
       setError(formatFirebaseAuthError(err));
     } finally {
@@ -793,11 +802,22 @@ export const AuthView: React.FC = () => {
                   </div>
                 )}
                 <div className="flex flex-wrap justify-center gap-3 pt-2">
-                  <button type="button" onClick={() => setArea('onboarding')} className="px-5 py-2.5 text-sm font-semibold theme-accent-btn rounded-lg">
-                    {tr('Launch Setup Wizard')}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void checkInstitutionHold(reg.email.trim().toLowerCase());
+                      loginAsRole('owner');
+                    }}
+                    className="px-5 py-2.5 text-sm font-semibold theme-accent-btn rounded-lg"
+                  >
+                    {tr('View Activation Status')}
                   </button>
-                  <button type="button" onClick={() => loginAsRole('owner')} className="px-5 py-2.5 text-sm font-semibold border border-slate-300 text-[#172033] rounded-lg">
-                    {tr('Open Centre Workspace')}
+                  <button
+                    type="button"
+                    onClick={() => setArea('public')}
+                    className="px-5 py-2.5 text-sm font-semibold border border-slate-300 text-[#172033] rounded-lg"
+                  >
+                    {tr('Back to Website')}
                   </button>
                 </div>
               </div>
@@ -820,7 +840,23 @@ export const AuthView: React.FC = () => {
                   </label>
                   <label className="block">
                     <span className="text-xs font-semibold text-[#172033]">{tr('Password *')}</span>
-                    <input type="password" value={reg.password} onChange={(e) => setReg({ ...reg, password: e.target.value })} placeholder={tr('Minimum 6 characters')} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+                    <div className="relative mt-1">
+                      <input
+                        type={showRegPw ? 'text' : 'password'}
+                        value={reg.password}
+                        onChange={(e) => setReg({ ...reg, password: e.target.value })}
+                        placeholder={tr('Minimum 6 characters')}
+                        className="w-full px-3 py-2 pr-10 text-sm border border-slate-300 rounded-lg"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowRegPw((v) => !v)}
+                        aria-label={tr(showRegPw ? 'Hide password' : 'Show password')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      >
+                        {showRegPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </label>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">

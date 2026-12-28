@@ -31,7 +31,7 @@ import {
   matchesStudentSearch,
   resolveStudentByCodeOrShortNumber,
 } from '../../utils/logic';
-import { playScanSound } from '../../utils/sound';
+import { playScanSound, speakNotPaid, unlockScanAudio } from '../../utils/sound';
 import type { AttendanceRecord, Invoice, Payment, StudentGatePass } from '../../types';
 import { Avatar, ConfirmDialog, EmptyState, Pagination, StatusLabel } from '../ui/SharedUI';
 
@@ -53,7 +53,6 @@ export const AttendanceScannerModule: React.FC = () => {
   const [selectedClassId, setSelectedClassId] = useState<string>(() => db.classes[0]?.id ?? 'all');
   const [method, setMethod] = useState<AttendanceRecord['method']>('QR');
   const [markStatusMode, setMarkStatusMode] = useState<'present' | 'late'>('present');
-  const [feeGateMode, setFeeGateMode] = useState<'auto' | 'stop_due'>('auto');
   const [manualInput, setManualInput] = useState('');
   const [rosterTab, setRosterTab] = useState<'to_mark' | 'here' | 'absent'>('to_mark');
   const [rosterSearch, setRosterSearch] = useState('');
@@ -63,6 +62,7 @@ export const AttendanceScannerModule: React.FC = () => {
   const [autoClearDeadline, setAutoClearDeadline] = useState<number | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [detectorSupported, setDetectorSupported] = useState(true);
 
@@ -75,9 +75,9 @@ export const AttendanceScannerModule: React.FC = () => {
   const [rollPageSize, setRollPageSize] = useState(25);
   const [bulkConfirm, setBulkConfirm] = useState<'present' | 'absent' | null>(null);
 
-  // Free Gate Pass composer state
+  // Free Gate Pass composer state (strictly per-class)
   const [passStudentId, setPassStudentId] = useState<string>('');
-  const [passClassId, setPassClassId] = useState<string>('all');
+  const [passClassId, setPassClassId] = useState<string>(() => db.classes[0]?.id ?? '');
   const [passType, setPassType] = useState<StudentGatePass['passType']>('one_day');
   const [passValidFrom, setPassValidFrom] = useState<string>(() => getSriLankaDate());
   const [passValidUntil, setPassValidUntil] = useState<string>(() => getSriLankaDate());
@@ -226,10 +226,13 @@ export const AttendanceScannerModule: React.FC = () => {
     if (!rollClassId && db.classes[0]?.id) {
       setRollClassId(db.classes[0].id);
     }
+    if (!passClassId && db.classes[0]?.id) {
+      setPassClassId(db.classes[0].id);
+    }
     if (selectedClassId !== 'all' && !db.classes.some((c) => c.id === selectedClassId)) {
       setSelectedClassId(db.classes[0]?.id ?? 'all');
     }
-  }, [db.classes, rollClassId, selectedClassId]);
+  }, [db.classes, passClassId, rollClassId, selectedClassId]);
 
   const resolveStudent = useCallback(
     (raw: string) => {
@@ -474,10 +477,11 @@ export const AttendanceScannerModule: React.FC = () => {
         );
         const hasOverdueOrDue = studentInvoices.some((inv) => calculateInvoiceBalance(inv) > 0);
         if (activePass) {
-          // Active free gate pass grants entry with the green success beep even if fees are unpaid
+          // Active single-class free gate pass grants entry with green success beep
           markAttendanceForClass(student.id, selectedClassId, sourceMethod, undefined, undefined, activePass);
-        } else if (feeGateMode === 'stop_due' && hasOverdueOrDue && !already) {
+        } else if (hasOverdueOrDue && !already) {
           playScanSound('warning', muted);
+          speakNotPaid(muted);
           triggerHaptic([45, 35, 45]);
           setAutoClearDeadline(null);
           setSecondsLeft(0);
@@ -487,7 +491,7 @@ export const AttendanceScannerModule: React.FC = () => {
             photoUrl: student.photoUrl,
             classTitle: cls.title,
             status: 'fee_hold',
-            message: tr('Not marked — unpaid fee due'),
+            message: tr('Blocked — unpaid fee due for this class'),
             time: nowTime,
           });
         } else {
@@ -514,7 +518,6 @@ export const AttendanceScannerModule: React.FC = () => {
       cameraActive,
       classById,
       db.attendance,
-      feeGateMode,
       markAttendanceForClass,
       muted,
       pushToast,
@@ -597,7 +600,7 @@ export const AttendanceScannerModule: React.FC = () => {
         };
       });
 
-      playScanSound('success', muted);
+      playScanSound('payment', muted);
       triggerHaptic(40);
       setLastResult({
         recordId: newRecordId,
@@ -626,20 +629,59 @@ export const AttendanceScannerModule: React.FC = () => {
     ],
   );
 
+  // Attach MediaStream to <video> AFTER cameraActive mounts the element (fixes blue/blank screen)
+  useEffect(() => {
+    if (!cameraActive) {
+      setCameraReady(false);
+      return;
+    }
+    const videoEl = videoRef.current;
+    const stream = streamRef.current;
+    if (!videoEl || !stream) return;
+
+    videoEl.srcObject = stream;
+    const onReady = () => setCameraReady(true);
+    videoEl.addEventListener('loadedmetadata', onReady);
+    videoEl.addEventListener('playing', onReady);
+    const playPromise = videoEl.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        setCameraError(tr('Tap the video area or allow autoplay to show camera preview.'));
+      });
+    }
+
+    const track = stream.getVideoTracks()[0];
+    const onEnded = () => {
+      stopCamera();
+      setCameraError(tr('Camera stopped. Tap Turn Camera On to reconnect.'));
+    };
+    if (track) track.addEventListener('ended', onEnded);
+
+    return () => {
+      videoEl.removeEventListener('loadedmetadata', onReady);
+      videoEl.removeEventListener('playing', onReady);
+      if (track) track.removeEventListener('ended', onEnded);
+    };
+  }, [cameraActive, stopCamera, tr]);
+
   const toggleCamera = async () => {
+    unlockScanAudio();
     if (cameraActive) {
       stopCamera();
       return;
     }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError(tr('Camera unavailable in this browser. Use Manual ID lookup or a USB scanner.'));
+      return;
+    }
     try {
       setCameraError('');
+      setCameraReady(false);
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
       });
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
       setCameraActive(true);
 
       const BarcodeDetectorCtor = (window as unknown as {
@@ -673,9 +715,10 @@ export const AttendanceScannerModule: React.FC = () => {
         } finally {
           isDetectingRef.current = false;
         }
-      }, 320);
+      }, 280);
     } catch {
-      setCameraError(tr('Camera unavailable in this browser or sandbox. Use Manual ID lookup or Quick Lookup below.'));
+      stopCamera();
+      setCameraError(tr('Camera permission denied or unavailable. Allow camera access in browser settings and tap Turn Camera On.'));
     }
   };
 
@@ -732,16 +775,21 @@ export const AttendanceScannerModule: React.FC = () => {
         pushToast('End date cannot be before start date.', 'error');
         return;
       }
-      const scopedClassId = opts.classId && opts.classId !== 'all' ? opts.classId : undefined;
+      const scopedClassId = opts.classId && opts.classId !== 'all' ? opts.classId : '';
+      if (!scopedClassId) {
+        pushToast('Select a specific class — gate passes apply to one class only.', 'error');
+        return;
+      }
+      const clsTitle = classById.get(scopedClassId)?.title || scopedClassId;
       const newPass: StudentGatePass = {
         id: `pass-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         studentId: student.id,
         passType: opts.passType,
         label: computed.label,
-        ...(scopedClassId ? { classId: scopedClassId } : {}),
+        classId: scopedClassId,
         validFrom,
         validUntil,
-        reason: (opts.reason || '').trim() || `Granted at gate desk (${computed.label})`,
+        reason: (opts.reason || '').trim() || `Granted for ${clsTitle} (${computed.label})`,
         issuedBy: 'Centre Owner',
         issuedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
         status: 'active',
@@ -758,7 +806,7 @@ export const AttendanceScannerModule: React.FC = () => {
             actor: 'Centre Owner',
             role: 'Owner',
             action: `Issued ${computed.label}`,
-            target: `${student.name} (${student.id}) · ${validFrom} → ${validUntil}`,
+            target: `${student.name} (${student.id}) · ${clsTitle} · ${validFrom} → ${validUntil}`,
             timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
           },
           ...prev.auditLogs,
@@ -774,12 +822,12 @@ export const AttendanceScannerModule: React.FC = () => {
       const saved = await flushCloudSyncNow();
       pushToast(
         saved
-          ? `${computed.label} granted for ${student.name} until ${validUntil}.`
-          : `${computed.label} saved locally. Cloud sync pending.`,
+          ? `${computed.label} granted for ${clsTitle} only (${validFrom} → ${validUntil}).`
+          : `${computed.label} saved locally for ${clsTitle}. Cloud sync pending.`,
         saved ? 'success' : 'info',
       );
     },
-    [flushCloudSyncNow, markAttendanceForClass, muted, pushToast, studentById, today, updateDb],
+    [classById, flushCloudSyncNow, markAttendanceForClass, muted, pushToast, studentById, today, updateDb],
   );
 
   const revokeGatePass = useCallback(
@@ -1387,13 +1435,14 @@ export const AttendanceScannerModule: React.FC = () => {
             </label>
 
             <label className="block">
-              <span className="text-xs font-semibold text-[#0F172A]">{tr('Applies To')}</span>
+              <span className="text-xs font-semibold text-[#0F172A]">{tr('Class (One Class Only) *')}</span>
               <select
                 value={passClassId}
+                required
                 onChange={(e) => setPassClassId(e.target.value)}
                 className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
               >
-                <option value="all">{tr('All Enrolled Classes')}</option>
+                <option value="">{tr('Select one class...')}</option>
                 {db.classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.title}
@@ -1514,7 +1563,9 @@ export const AttendanceScannerModule: React.FC = () => {
               <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto thin-scroll">
                 {filteredGatePasses.map(({ pass, student }) => {
                   const isExpired = pass.status === 'active' && today > pass.validUntil;
-                  const clsName = pass.classId ? classById.get(pass.classId)?.title ?? pass.classId : tr('All Classes');
+                  const clsName = pass.classId
+                    ? classById.get(pass.classId)?.title ?? pass.classId
+                    : tr('Unassigned class (inactive)');
                   return (
                     <div key={pass.id} className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="min-w-0">
@@ -1582,10 +1633,34 @@ export const AttendanceScannerModule: React.FC = () => {
                 />
               </div>
 
-              {/* Big Clean Scan / ID Input + Primary Check in + Camera Toggle */}
+              {/* Prominent Turn Camera On / Off button (always visible) */}
+              <button
+                type="button"
+                onClick={() => void toggleCamera()}
+                className={`w-full min-h-[48px] px-4 py-2.5 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors shadow-xs ${
+                  cameraActive
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                    : 'bg-[#10233F] hover:opacity-95 text-white'
+                }`}
+              >
+                {cameraActive ? (
+                  <>
+                    <CameraOff className="w-5 h-5" />
+                    {tr('Turn Camera Off')}
+                  </>
+                ) : (
+                  <>
+                    <Camera className="w-5 h-5" />
+                    {tr('Turn Camera On (QR Scanner)')}
+                  </>
+                )}
+              </button>
+
+              {/* Big Clean Scan / ID Input + Primary Check in */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  unlockScanAudio();
                   processScan(manualInput);
                 }}
                 className="flex items-stretch gap-2"
@@ -1618,35 +1693,34 @@ export const AttendanceScannerModule: React.FC = () => {
                 >
                   {selectedClassId !== 'all' ? tr('Check in') : tr('Find')}
                 </button>
-                <button
-                  type="button"
-                  onClick={toggleCamera}
-                  aria-label={cameraActive ? tr('Stop camera') : tr('Open QR camera')}
-                  title={cameraActive ? tr('Stop camera') : tr('Open QR camera')}
-                  className={`px-3.5 rounded-xl border min-h-[48px] shrink-0 inline-flex items-center justify-center transition-colors ${
-                    cameraActive
-                      ? 'bg-rose-50 border-rose-200 text-rose-600'
-                      : 'bg-white border-slate-200 text-[#475569] hover:border-slate-300'
-                  }`}
-                >
-                  {cameraActive ? <CameraOff className="w-5 h-5" /> : <Camera className="w-5 h-5" />}
-                </button>
               </form>
 
-              {/* Live Camera Viewfinder */}
+              {/* Live Camera Viewfinder (large portrait-friendly frame on mobile) */}
               {cameraActive && (
-                <div className="rounded-xl overflow-hidden bg-slate-900 aspect-[4/3] sm:aspect-video relative">
-                  <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
+                <div className="rounded-2xl overflow-hidden bg-black aspect-[3/4] sm:aspect-video min-h-[300px] sm:min-h-[340px] relative border-2 border-slate-900">
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover"
+                  />
+                  {!cameraReady && (
+                    <div className="absolute inset-0 bg-black/80 text-white flex flex-col items-center justify-center gap-2 text-xs font-semibold">
+                      <Camera className="w-8 h-8 opacity-80 animate-pulse" />
+                      <span>{tr('Starting camera...')}</span>
+                    </div>
+                  )}
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                    <div className="w-36 h-36 sm:w-44 sm:h-44 relative">
-                      <span className="absolute top-0 left-0 w-5 h-5 border-t-4 border-l-4 border-sky-400 rounded-tl-lg" />
-                      <span className="absolute top-0 right-0 w-5 h-5 border-t-4 border-r-4 border-sky-400 rounded-tr-lg" />
-                      <span className="absolute bottom-0 left-0 w-5 h-5 border-b-4 border-l-4 border-sky-400 rounded-bl-lg" />
-                      <span className="absolute bottom-0 right-0 w-5 h-5 border-b-4 border-r-4 border-sky-400 rounded-br-lg" />
+                    <div className="w-52 h-52 sm:w-56 sm:h-56 relative">
+                      <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl" />
+                      <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl" />
+                      <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl" />
+                      <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-emerald-400 rounded-br-xl" />
                     </div>
                   </div>
                   {!detectorSupported && (
-                    <div className="absolute bottom-2 inset-x-2 bg-black/70 text-white text-[11px] rounded-lg px-3 py-1.5 text-center">
+                    <div className="absolute bottom-2 inset-x-2 bg-black/75 text-white text-[11px] rounded-lg px-3 py-1.5 text-center">
                       {tr('Auto QR decoding is unavailable in this browser. Type the student ID or use a USB scanner.')}
                     </div>
                   )}
@@ -1657,28 +1731,11 @@ export const AttendanceScannerModule: React.FC = () => {
                 <p className="text-xs text-[#B45309] bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{cameraError}</p>
               )}
 
-              {/* Mode Switches */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="inline-flex p-0.5 bg-slate-100 border border-slate-200 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setFeeGateMode('auto')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-                      feeGateMode === 'auto' ? 'bg-white text-emerald-700 shadow-xs' : 'text-[#64748B]'
-                    }`}
-                  >
-                    {tr('Auto mark present')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFeeGateMode('stop_due')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-                      feeGateMode === 'stop_due' ? 'bg-white text-[#B45309] shadow-xs' : 'text-[#64748B]'
-                    }`}
-                  >
-                    {tr('Stop if fees due')}
-                  </button>
-                </div>
+              {/* Compact controls — hidden on mobile while camera is actively scanning to reduce distractions */}
+              <div className={`${cameraActive ? 'hidden sm:flex' : 'flex'} flex-wrap items-center justify-between gap-2`}>
+                <span className="text-[11px] font-semibold text-[#B45309]">
+                  {tr('Unpaid students are blocked unless given a class-specific gate pass.')}
+                </span>
 
                 <div className="flex items-center gap-2">
                   <div className="inline-flex p-0.5 bg-slate-100 border border-slate-200 rounded-xl">
@@ -1713,12 +1770,6 @@ export const AttendanceScannerModule: React.FC = () => {
                   </select>
                 </div>
               </div>
-
-              <p className="text-[11px] text-[#64748B]">
-                {feeGateMode === 'stop_due'
-                  ? tr('Pauses when an unpaid balance is due so you can collect & mark in one step. Press Enter after each ID.')
-                  : tr('Marks present immediately after each scan or ID entry. Any unpaid fees appear right below.')}
-              </p>
             </div>
 
             {/* STUDENT CHECK-IN & FEE CARD */}
@@ -1858,26 +1909,16 @@ export const AttendanceScannerModule: React.FC = () => {
 
                     {selectedClassId !== 'all' && selectedInvoiceTotal > 0 && (
                       <div className="space-y-2 pt-1">
-                        <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              collectAndMarkPresent(activeStudent.id, selectedClassId, Array.from(selectedInvoiceIds))
-                            }
-                            className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors min-h-[44px]"
-                          >
-                            {tr('Collect')} {formatLkr(selectedInvoiceTotal)} & {tr('mark present')}
-                          </button>
-                          {!checkDuplicateAttendance(db.attendance, activeStudent.id, selectedClassId, today) && (
-                            <button
-                              type="button"
-                              onClick={() => markAttendanceForClass(activeStudent.id, selectedClassId, 'Manual')}
-                              className="py-2.5 px-4 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-[#0F172A] text-xs font-semibold min-h-[44px] whitespace-nowrap"
-                            >
-                              {tr('Mark only')}
-                            </button>
-                          )}
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            unlockScanAudio();
+                            collectAndMarkPresent(activeStudent.id, selectedClassId, Array.from(selectedInvoiceIds));
+                          }}
+                          className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold transition-colors min-h-[50px] shadow-xs"
+                        >
+                          {tr('Collect')} {formatLkr(selectedInvoiceTotal)} & {tr('mark present')}
+                        </button>
                         {!activeStudentPass && (
                           <div className="flex flex-wrap items-center gap-2 pt-1">
                             <span className="text-[11px] font-medium text-[#64748B]">{tr('Grant free pass & allow in:')}</span>
@@ -1929,21 +1970,55 @@ export const AttendanceScannerModule: React.FC = () => {
                     ) : (
                       enrolledClasses.map((cls) => {
                         const checkedIn = todayAttendanceMap.get(`${activeStudent.id}::${cls.id}::${today}`);
+                        const classPass = findActiveGatePass(activeStudent, cls.id, today);
+                        const classDue = (unpaidInvoicesByStudent.get(activeStudent.id) ?? [])
+                          .filter((inv) => !inv.classId || inv.classId === cls.id)
+                          .reduce((sum, inv) => sum + calculateInvoiceBalance(inv), 0);
+                        const isBlocked = !classPass && classDue > 0;
                         return (
                           <div key={cls.id} className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 flex items-center justify-between gap-2">
                             <div className="min-w-0">
                               <p className="text-xs font-bold text-[#0F172A] truncate">{cls.title}</p>
-                              <p className="text-[11px] font-mono-num text-[#64748B]">{cls.startTime}–{cls.endTime}</p>
+                              <p className="text-[11px] font-mono-num text-[#64748B]">
+                                {cls.startTime}–{cls.endTime}
+                                {classPass ? ` · ${tr('Pass active')}` : isBlocked ? ` · ${formatLkr(classDue)} ${tr('due')}` : ''}
+                              </p>
                             </div>
                             {checkedIn ? (
                               <span className="text-xs font-semibold text-emerald-700 inline-flex items-center gap-1 shrink-0">
                                 <Check className="w-3.5 h-3.5" /> {checkedIn.time}
                               </span>
+                            ) : isBlocked ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  unlockScanAudio();
+                                  setSelectedClassId(cls.id);
+                                  setAutoClearDeadline(null);
+                                  setLastResult({
+                                    studentId: activeStudent.id,
+                                    name: activeStudent.name,
+                                    photoUrl: activeStudent.photoUrl,
+                                    classTitle: cls.title,
+                                    status: 'fee_hold',
+                                    message: tr('Blocked — unpaid fee due for this class'),
+                                    time: getSriLankaTime(),
+                                  });
+                                  playScanSound('warning', muted);
+                                  speakNotPaid(muted);
+                                }}
+                                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-600 hover:bg-rose-700 text-white whitespace-nowrap shrink-0"
+                              >
+                                {tr('Unpaid — Collect')}
+                              </button>
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => markAttendanceForClass(activeStudent.id, cls.id)}
-                                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--theme-accent)] text-white whitespace-nowrap"
+                                onClick={() => {
+                                  unlockScanAudio();
+                                  markAttendanceForClass(activeStudent.id, cls.id, 'Manual', undefined, undefined, classPass);
+                                }}
+                                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--theme-accent)] text-white whitespace-nowrap shrink-0"
                               >
                                 {tr('Check in')}
                               </button>
@@ -2100,8 +2175,9 @@ export const AttendanceScannerModule: React.FC = () => {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
+                            unlockScanAudio();
                             setSelectedStudentId(st.id);
-                            if (feeGateMode === 'stop_due' && dueTotal > 0) {
+                            if (!rowPass && dueTotal > 0) {
                               setAutoClearDeadline(null);
                               setLastResult({
                                 studentId: st.id,
@@ -2109,12 +2185,13 @@ export const AttendanceScannerModule: React.FC = () => {
                                 photoUrl: st.photoUrl,
                                 classTitle: activeClassObj?.title,
                                 status: 'fee_hold',
-                                message: tr('Not marked — unpaid fee due'),
+                                message: tr('Blocked — unpaid fee due for this class'),
                                 time: getSriLankaTime(),
                               });
                               playScanSound('warning', muted);
+                              speakNotPaid(muted);
                             } else {
-                              markAttendanceForClass(st.id, selectedClassId, 'Manual');
+                              markAttendanceForClass(st.id, selectedClassId, 'Manual', undefined, undefined, rowPass);
                             }
                           }}
                           className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[var(--theme-accent-soft)] text-[var(--theme-accent-ink)] hover:bg-[var(--theme-accent)] hover:text-white transition-colors whitespace-nowrap shrink-0"

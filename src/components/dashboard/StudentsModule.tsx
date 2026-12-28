@@ -30,6 +30,7 @@ import {
   getGatePassDates,
   getSriLankaDate,
   matchesStudentSearch,
+  normalizeSriLankanPhone,
   parseCsvRows,
   validateSriLankanPhone,
 } from '../../utils/logic';
@@ -260,18 +261,20 @@ export const StudentsModule: React.FC = () => {
 
   const saveStudent = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft.name.trim() || !draft.school.trim() || !draft.parentName.trim()) {
-      setFormError(tr('Student name, school, and parent/guardian name are required.'));
+    if (!draft.name.trim()) {
+      setFormError(tr('Student full name is required.'));
       return;
     }
-    if (draft.parentPhone && !validateSriLankanPhone(draft.parentPhone)) {
-      setFormError(tr('Enter a valid Sri Lankan parent phone number (e.g., 077 123 4567).'));
+    if (draft.parentPhone.trim() && !validateSriLankanPhone(draft.parentPhone)) {
+      setFormError(tr('Enter a valid Sri Lankan parent phone number (e.g., 077 123 4567 or 771234567).'));
       return;
     }
-    if (draft.phone && !validateSriLankanPhone(draft.phone)) {
-      setFormError(tr('Enter a valid Sri Lankan student phone number (e.g., 071 123 4567).'));
+    if (draft.phone.trim() && !validateSriLankanPhone(draft.phone)) {
+      setFormError(tr('Enter a valid Sri Lankan student phone number (e.g., 071 123 4567 or 711234567).'));
       return;
     }
+    const cleanParentPhone = normalizeSriLankanPhone(draft.parentPhone);
+    const cleanStudentPhone = normalizeSriLankanPhone(draft.phone);
 
     if (editingStudent) {
       updateDb((prev) => ({
@@ -284,8 +287,8 @@ export const StudentsModule: React.FC = () => {
                 name: draft.name.trim(),
                 school: draft.school.trim(),
                 parentName: draft.parentName.trim(),
-                parentPhone: draft.parentPhone.trim(),
-                phone: draft.phone.trim(),
+                parentPhone: cleanParentPhone,
+                phone: cleanStudentPhone,
                 address: draft.address.trim(),
                 branchId: draft.branchId || prev.branches[0]?.id || '',
                 scholarshipDiscountPercent: Math.min(100, Math.max(0, Number(draft.scholarshipDiscountPercent) || 0)),
@@ -321,11 +324,11 @@ export const StudentsModule: React.FC = () => {
           school: draft.school.trim(),
           grade: draft.grade,
           address: draft.address.trim(),
-          phone: draft.phone.trim() || draft.parentPhone.trim(),
+          phone: cleanStudentPhone || cleanParentPhone,
           parentName: draft.parentName.trim(),
-          parentPhone: draft.parentPhone.trim(),
+          parentPhone: cleanParentPhone,
           parentEmail: draft.parentEmail.trim(),
-          emergencyContact: draft.parentPhone.trim(),
+          emergencyContact: cleanParentPhone,
           branchId: draft.branchId || prev.branches[0]?.id || '',
           enrolledClassIds: draft.enrolledClassIds,
           registrationDate: today,
@@ -1212,7 +1215,7 @@ export const StudentsModule: React.FC = () => {
               />
             </label>
             <label className="block">
-              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('School *')}</span>
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('School (Optional)')}</span>
               <input
                 value={draft.school}
                 onChange={(e) => setDraft({ ...draft, school: e.target.value })}
@@ -1245,7 +1248,7 @@ export const StudentsModule: React.FC = () => {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <label className="block">
-              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Parent / Guardian *')}</span>
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Parent / Guardian (Optional)')}</span>
               <input
                 value={draft.parentName}
                 onChange={(e) => setDraft({ ...draft, parentName: e.target.value })}
@@ -1253,7 +1256,7 @@ export const StudentsModule: React.FC = () => {
               />
             </label>
             <label className="block">
-              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Parent Phone')}</span>
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Parent Phone (Optional)')}</span>
               <input
                 value={draft.parentPhone}
                 onChange={(e) => setDraft({ ...draft, parentPhone: e.target.value })}
@@ -1515,6 +1518,7 @@ export const StudentsModule: React.FC = () => {
 export const StudentProfileModule: React.FC = () => {
   const { db, updateDb, flushCloudSyncNow, selectedStudentId, setDashboardSection, pushToast, tr } = useApp();
   const [tab, setTab] = useState<'overview' | 'classes' | 'attendance' | 'payments' | 'receipts' | 'assessments' | 'materials' | 'notifications' | 'activity'>('overview');
+  const [passClassId, setPassClassId] = useState<string>('');
 
   const student = db.students.find((s) => s.id === selectedStudentId) ?? db.students[0];
   if (!student) {
@@ -1537,19 +1541,29 @@ export const StudentProfileModule: React.FC = () => {
   const studentLogs = db.deliveryLogs.filter((l) => l.studentName === student.name);
   const studentMaterials = db.materials.filter((m) => student.enrolledClassIds.includes(m.classId));
   const today = getSriLankaDate();
-  const activePass = findActiveGatePass(student, undefined, today);
+  const effectivePassClassId =
+    passClassId && enrolledClasses.some((c) => c.id === passClassId)
+      ? passClassId
+      : enrolledClasses[0]?.id ?? '';
+  const selectedPassClass = enrolledClasses.find((c) => c.id === effectivePassClassId);
+  const activePass = effectivePassClassId ? findActiveGatePass(student, effectivePassClassId, today) : undefined;
   const gatePasses = Array.isArray(student.gatePasses) ? student.gatePasses : [];
 
   const issueQuickPass = async (passType: 'one_day' | 'one_week' | 'one_month') => {
+    if (!effectivePassClassId || !selectedPassClass) {
+      pushToast('Select a specific enrolled class first — passes apply to one class only.', 'error');
+      return;
+    }
     const dates = getGatePassDates(passType, today);
     const newPass: StudentGatePass = {
       id: `pass-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       studentId: student.id,
+      classId: effectivePassClassId,
       passType,
       label: dates.label,
       validFrom: dates.validFrom,
       validUntil: dates.validUntil,
-      reason: 'Issued from student profile',
+      reason: `Issued for ${selectedPassClass.title}`,
       issuedBy: 'Centre Owner',
       issuedAt: new Date().toISOString().slice(0, 16).replace('T', ' '),
       status: 'active',
@@ -1565,7 +1579,7 @@ export const StudentProfileModule: React.FC = () => {
           actor: 'Centre Owner',
           role: 'Owner',
           action: `Issued ${dates.label}`,
-          target: `${student.name} (${student.id}) · valid until ${dates.validUntil}`,
+          target: `${student.name} (${student.id}) · ${selectedPassClass.title} · valid ${dates.validFrom} to ${dates.validUntil}`,
           timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
         },
         ...prev.auditLogs,
@@ -1574,8 +1588,8 @@ export const StudentProfileModule: React.FC = () => {
     const saved = await flushCloudSyncNow();
     pushToast(
       saved
-        ? `${dates.label} granted for ${student.name} until ${dates.validUntil}.`
-        : `${dates.label} saved locally. Cloud sync pending.`,
+        ? `${dates.label} granted for ${selectedPassClass.title} only (${dates.validFrom} → ${dates.validUntil}).`
+        : `${dates.label} saved locally for ${selectedPassClass.title}. Cloud sync pending.`,
       saved ? 'success' : 'info',
     );
   };
@@ -1721,53 +1735,75 @@ export const StudentProfileModule: React.FC = () => {
             <div className="pt-5 border-t border-slate-200 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-bold" style={{ color: 'var(--theme-primary)' }}>{tr('Free Gate Passes (Unpaid Entry)')}</h2>
+                  <h2 className="text-sm font-bold" style={{ color: 'var(--theme-primary)' }}>{tr('Single-Class Free Gate Passes')}</h2>
                   <p className="text-xs text-[#64748B]">
-                    {activePass
-                      ? `Active: ${activePass.label} valid until ${activePass.validUntil} — gate scanner plays green beep.`
-                      : 'Allow temporary free entry at the gate without blocking unpaid fees.'}
+                    {activePass && selectedPassClass
+                      ? `Active for ${selectedPassClass.title}: ${activePass.label} (${activePass.validFrom} → ${activePass.validUntil}).`
+                      : tr('Each pass unlocks ONE selected class only — never all classes.')}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void issueQuickPass('one_day')}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                  >
-                    + 1-Day Pass
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void issueQuickPass('one_week')}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                  >
-                    + 1-Week Pass
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void issueQuickPass('one_month')}
-                    className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                  >
-                    + 1-Month Pass
-                  </button>
-                </div>
+                {enrolledClasses.length === 0 ? (
+                  <p className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
+                    {tr('Enroll this student in a class to issue a class pass.')}
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={tr('Select class for gate pass')}
+                      value={effectivePassClassId}
+                      onChange={(e) => setPassClassId(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-[#10233F]"
+                    >
+                      {enrolledClasses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.title}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void issueQuickPass('one_day')}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    >
+                      + 1-Day Pass
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void issueQuickPass('one_week')}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    >
+                      + 1-Week Pass
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void issueQuickPass('one_month')}
+                      className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                    >
+                      + 1-Month Pass
+                    </button>
+                  </div>
+                )}
               </div>
 
               {gatePasses.length > 0 && (
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
                   {gatePasses.slice(0, 6).map((p) => {
                     const isExpired = p.status === 'active' && today > p.validUntil;
+                    const passCls = db.classes.find((c) => c.id === p.classId);
                     return (
                       <div key={p.id} className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs bg-white">
                         <div>
                           <span className="font-bold text-[#10233F]">{p.label}</span>
+                          <span className="ml-2 font-semibold text-indigo-700">
+                            {passCls?.title || tr('Unassigned class (inactive)')}
+                          </span>
                           <span className="text-[#64748B] ml-2 font-mono-num">
                             {p.validFrom} → {p.validUntil}
                           </span>
                           <span className="block text-[11px] text-[#64748B]">{p.reason}</span>
                         </div>
                         <div className="flex items-center gap-2">
-                          <StatusLabel status={p.status === 'revoked' ? 'revoked' : isExpired ? 'inactive' : 'active'} />
+                          <StatusLabel status={p.status === 'revoked' ? 'revoked' : isExpired || !p.classId ? 'inactive' : 'active'} />
                           {p.status === 'active' && !isExpired && (
                             <button
                               type="button"

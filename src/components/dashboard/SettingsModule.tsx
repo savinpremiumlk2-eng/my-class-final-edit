@@ -522,7 +522,6 @@ export const SettingsModule: React.FC = () => {
         <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#172033]">
           <label className="flex items-center gap-2"><input type="checkbox" checked={draft.smsArrivalEnabled} onChange={(e) => updateDraft({ smsArrivalEnabled: e.target.checked })} /> {tr('Queue Arrival Alerts on Scan (Simulated)')}</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={draft.smsPaymentEnabled} onChange={(e) => updateDraft({ smsPaymentEnabled: e.target.checked })} /> {tr('Queue Payment Confirmations (Simulated)')}</label>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={draft.allowUnpaidAttendance} onChange={(e) => updateDraft({ allowUnpaidAttendance: e.target.checked })} /> {tr('Allow Attendance When Fees Are Unpaid')}</label>
           <label className="flex items-center gap-2"><input type="checkbox" checked={draft.whatsappEnabled} onChange={(e) => updateDraft({ whatsappEnabled: e.target.checked })} /> {tr('Enable WhatsApp Template Option')}</label>
         </div>
 

@@ -379,7 +379,7 @@ export async function registerPlatformCentreCloud(params: {
     district: (params.district || '').trim(),
     planId: plan?.id || 'plan-basic',
     billingCycle: cycle,
-    status: params.status || 'active',
+    status: params.status || 'pending',
     studentsCount: 0,
     teachersCount: 0,
     branchesCount: 1,
@@ -435,6 +435,7 @@ export async function loadAdminPlatformSnapshotCloud(retriedAfterRefresh = false
     { name: 'subscriptionSubmissions', run: () => getDocs(query(collection(firestore, 'subscriptionSubmissions'), limit(500))) },
     { name: 'paymentReminders', run: () => getDocs(query(collection(firestore, 'paymentReminders'), limit(500))) },
     { name: 'platformAuditLogs', run: () => getDocs(query(collection(firestore, 'platformAuditLogs'), limit(300))) },
+    { name: 'users', run: () => getDocs(query(collection(firestore, 'users'), limit(500))) },
   ] as const;
 
   const [settled, publicMirrorList] = await Promise.all([
@@ -472,6 +473,7 @@ export async function loadAdminPlatformSnapshotCloud(retriedAfterRefresh = false
   const subsSnap = settled[4].status === 'fulfilled' ? (settled[4].value as Awaited<ReturnType<typeof getDocs>>) : null;
   const remSnap = settled[5].status === 'fulfilled' ? (settled[5].value as Awaited<ReturnType<typeof getDocs>>) : null;
   const auditSnap = settled[6].status === 'fulfilled' ? (settled[6].value as Awaited<ReturnType<typeof getDocs>>) : null;
+  const usersSnap = settled[7].status === 'fulfilled' ? (settled[7].value as Awaited<ReturnType<typeof getDocs>>) : null;
 
   const pubData = pubSnap?.exists() ? (pubSnap.data() as Partial<PublicPlatformConfigDoc>) : null;
   const rawBilling = billingSnap?.exists() ? (billingSnap.data() as Partial<PlatformBillingConfig>) : null;
@@ -531,7 +533,61 @@ export async function loadAdminPlatformSnapshotCloud(retriedAfterRefresh = false
       smsUsed: 0,
       joinedDate: cc.joinedDate || today,
     });
+    if (em) seenEmails.add(em);
+    if (cd) seenCodes.add(cd);
   }
+
+  // Fallback scan of /users so institutions registered before platformCentres sync are still visible
+  usersSnap?.forEach((docSnap) => {
+    const data = docSnap.data() as {
+      ownerUid?: string;
+      email?: string;
+      displayName?: string;
+      settings?: {
+        name?: string;
+        email?: string;
+        phone?: string;
+        province?: string;
+        district?: string;
+        institutionCode?: string;
+      };
+      createdAt?: { toDate?: () => Date };
+    };
+    const em = String(data?.settings?.email || data?.email || '').trim().toLowerCase();
+    if (!em || em === 'savin@owner.com') return;
+    if (seenEmails.has(em)) return;
+    const code = String(data?.settings?.institutionCode || '').trim();
+    if (code && seenCodes.has(code.toUpperCase())) return;
+    const today = getSriLankaTodayIso();
+    const joinedDate =
+      typeof data?.createdAt?.toDate === 'function'
+        ? data.createdAt.toDate().toISOString().slice(0, 10)
+        : today;
+    seenEmails.add(em);
+    if (code) seenCodes.add(code.toUpperCase());
+    centres.push({
+      id: centreDocKeyForEmail(em),
+      ownerUid: data?.ownerUid || docSnap.id,
+      institutionCode: code || makeInstCode(data?.settings?.name || em),
+      name: String(data?.settings?.name || data?.displayName || em).trim(),
+      ownerName: String(data?.displayName || em).trim(),
+      email: em,
+      phone: String(data?.settings?.phone || '').trim(),
+      province: String(data?.settings?.province || 'Western'),
+      district: String(data?.settings?.district || '').trim(),
+      planId: 'plan-basic',
+      billingCycle: 'monthly',
+      status: 'pending',
+      studentsCount: 0,
+      teachersCount: 0,
+      branchesCount: 1,
+      monthlyFee: 0,
+      renewalDate: joinedDate,
+      storageUsedGb: 0,
+      smsUsed: 0,
+      joinedDate,
+    });
+  });
 
   centres.sort((a, b) => String(b.joinedDate || '').localeCompare(String(a.joinedDate || '')));
 
@@ -1082,7 +1138,7 @@ export async function loadOwnerBillingCloud(params: {
         district: pc.district || '',
         planId: pc.planId || 'plan-basic',
         billingCycle: pc.billingCycle || 'monthly',
-        status: pc.status || 'active',
+        status: pc.status || 'pending',
         studentsCount: 0,
         teachersCount: 0,
         branchesCount: 1,
@@ -1103,7 +1159,7 @@ export async function loadOwnerBillingCloud(params: {
     : plan?.monthlyPriceValue || 0;
 
   const evaluation = evaluateInstitutionBilling({
-    status: centre?.status || 'active',
+    status: centre?.status || 'pending',
     renewalDate: centre?.renewalDate || getSriLankaTodayIso(),
     reminderDaysBefore: centre?.reminderPrefs?.daysBefore ?? billingConfig.reminderDaysBefore,
     restrictAfterDays: billingConfig.restrictAfterDays,
@@ -1178,7 +1234,7 @@ export async function submitPaymentReceiptCloud(params: {
       institutionCode: centreCode || undefined,
       planId,
       billingCycle,
-      status: 'active',
+      status: 'pending',
     });
   }
 

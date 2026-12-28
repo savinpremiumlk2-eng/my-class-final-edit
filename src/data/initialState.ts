@@ -23,7 +23,7 @@ export function createEmptyDatabase(): AppDatabase {
       whatsappEnabled: false,
       emailEnabled: false,
       duplicateScanMinutes: 30,
-      allowUnpaidAttendance: true,
+      allowUnpaidAttendance: false,
       openingCashFloat: 0,
       preferredTheme: 'auto',
       scanSoundMuted: false,

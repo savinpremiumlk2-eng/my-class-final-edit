@@ -49,6 +49,7 @@ import { evaluateInstitutionBilling, type BillingEvaluation } from '../utils/bil
 import {
   loadOwnerBillingCloud,
   loadPublicPlatformCloud,
+  registerPlatformCentreCloud,
   saveOwnerPreferencesCloud,
 } from '../lib/firebasePlatform';
 import { getDeviceLabel, getOrCreateDeviceId } from '../lib/device';
@@ -1174,6 +1175,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cloudHydratedUidRef.current = user.uid;
         setCloudSyncError(null);
         setCloudSyncStatus('synced');
+        if (user.email && user.email.trim().toLowerCase() !== 'savin@owner.com') {
+          void registerPlatformCentreCloud({
+            ownerUid: user.uid,
+            email: user.email.trim().toLowerCase(),
+            name: current.settings.name || user.displayName || user.email,
+            ownerName: user.displayName || current.settings.name || user.email,
+            phone: current.settings.phone || '',
+            province: current.settings.province || 'Western',
+            district: current.settings.district || '',
+            institutionCode: current.settings.institutionCode || undefined,
+            status: 'pending',
+          });
+        }
       }
     } catch (err) {
       if (auth.currentUser?.uid !== user.uid) return;
@@ -1853,65 +1867,86 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             }
           : null;
 
-        if (!record) {
+        const localPendingCentre = !record
+          ? dbRef.current.centres.find(
+              (c) =>
+                (targetEmail && c.email?.trim().toLowerCase() === targetEmail.toLowerCase()) ||
+                (targetCode && c.institutionCode?.trim().toUpperCase() === targetCode.toUpperCase()),
+            )
+          : undefined;
+
+        const effectiveRecord =
+          record ||
+          (localPendingCentre && localPendingCentre.status !== 'active' && localPendingCentre.status !== 'trial'
+            ? {
+                name: localPendingCentre.name,
+                institutionCode: localPendingCentre.institutionCode || targetCode || 'PENDING',
+                status: localPendingCentre.status,
+                supportConfig: publicPlatform.supportConfig || DEFAULT_SUPPORT_CONFIG,
+                billingEvaluation: undefined,
+              }
+            : null);
+
+        if (!effectiveRecord) {
           setHoldState(null);
           setServerBillingEval(null);
           return false;
         }
-        if (record.billingEvaluation) {
-          setServerBillingEval(record.billingEvaluation);
+        const resolvedRecord = effectiveRecord;
+        if (resolvedRecord.billingEvaluation) {
+          setServerBillingEval(resolvedRecord.billingEvaluation);
         }
         const curSettings = dbRef.current.settings;
-        const nextInstCode = record.institutionCode || curSettings.institutionCode;
+        const nextInstCode = resolvedRecord.institutionCode || curSettings.institutionCode;
         const derivedPrefix = nextInstCode
           ? nextInstCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 10)
           : '';
-        const shouldSetCode = Boolean(record.institutionCode && curSettings.institutionCode !== record.institutionCode);
+        const shouldSetCode = Boolean(resolvedRecord.institutionCode && curSettings.institutionCode !== resolvedRecord.institutionCode);
         const shouldSetPrefix = Boolean(derivedPrefix && !curSettings.studentIdPrefix);
         const shouldSetName = Boolean(
-          record.name && (!curSettings.name || curSettings.name.trim().toLowerCase() === 'myclass institute'),
+          resolvedRecord.name && (!curSettings.name || curSettings.name.trim().toLowerCase() === 'myclass institute'),
         );
         if (shouldSetCode || shouldSetPrefix || shouldSetName) {
           setDb((prev) => ({
             ...prev,
             settings: {
               ...prev.settings,
-              ...(shouldSetCode ? { institutionCode: record.institutionCode } : {}),
+              ...(shouldSetCode ? { institutionCode: resolvedRecord.institutionCode } : {}),
               ...(shouldSetPrefix ? { studentIdPrefix: derivedPrefix } : {}),
-              ...(shouldSetName ? { name: record.name } : {}),
+              ...(shouldSetName ? { name: resolvedRecord.name } : {}),
             },
           }));
         }
-        if (record.status && record.status !== 'active' && record.status !== 'trial') {
+        if (resolvedRecord.status && resolvedRecord.status !== 'active' && resolvedRecord.status !== 'trial') {
           setHoldState({
-            institutionName: record.name || dbRef.current.settings.name || 'MyClass Institute',
-            institutionCode: record.institutionCode || targetCode || 'PENDING',
-            status: record.status,
+            institutionName: resolvedRecord.name || dbRef.current.settings.name || 'MyClass Institute',
+            institutionCode: resolvedRecord.institutionCode || targetCode || 'PENDING',
+            status: resolvedRecord.status,
             message:
-              record.status === 'suspended'
+              resolvedRecord.status === 'suspended'
                 ? 'This institution account has been suspended by the Platform Owner.'
-                : record.status === 'hold'
+                : resolvedRecord.status === 'hold'
                 ? 'This institution account is currently on hold.'
                 : 'Your institution registration is waiting for Platform Owner activation.',
             email: targetEmail,
-            dueDate: record.billingEvaluation?.dueDate,
-            overdueDays: record.billingEvaluation?.daysOverdue,
+            dueDate: resolvedRecord.billingEvaluation?.dueDate,
+            overdueDays: resolvedRecord.billingEvaluation?.daysOverdue,
             isOverdueSuspension: false,
-            supportConfig: record.supportConfig,
+            supportConfig: resolvedRecord.supportConfig,
           });
           return true;
         }
-        if (record.billingEvaluation?.isSuspendedOverdue) {
+        if (resolvedRecord.billingEvaluation?.isSuspendedOverdue) {
           setHoldState({
-            institutionName: record.name || dbRef.current.settings.name || 'MyClass Institute',
-            institutionCode: record.institutionCode || targetCode || 'ACTIVE',
+            institutionName: resolvedRecord.name || dbRef.current.settings.name || 'MyClass Institute',
+            institutionCode: resolvedRecord.institutionCode || targetCode || 'ACTIVE',
             status: 'suspended',
-            message: record.billingEvaluation.summary,
+            message: resolvedRecord.billingEvaluation.summary,
             email: targetEmail,
-            dueDate: record.billingEvaluation.dueDate,
-            overdueDays: record.billingEvaluation.daysOverdue,
+            dueDate: resolvedRecord.billingEvaluation.dueDate,
+            overdueDays: resolvedRecord.billingEvaluation.daysOverdue,
             isOverdueSuspension: true,
-            supportConfig: record.supportConfig,
+            supportConfig: resolvedRecord.supportConfig,
           });
           return true;
         }

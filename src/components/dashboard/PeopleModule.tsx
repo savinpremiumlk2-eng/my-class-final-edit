@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Edit2,
   ExternalLink,
   KeyRound,
   Lock,
@@ -36,6 +37,8 @@ import type { StaffAccount, StaffMember, StaffRole, StaffSecurityLog, Teacher } 
 export const TeachersModule: React.FC = () => {
   const { db, updateDb, pushToast, tr } = useApp();
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Teacher | null>(null);
   const [draft, setDraft] = useState({
     name: '',
     qualifications: '',
@@ -44,35 +47,11 @@ export const TeachersModule: React.FC = () => {
     email: '',
     commissionType: 'percentage' as Teacher['commissionType'],
     commissionValue: 70,
+    status: 'active' as Teacher['status'],
   });
 
-  const addTeacher = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draft.name.trim()) return;
-    const subjectsList = draft.subjects
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const teacher: Teacher = {
-      id: `tch-${Date.now()}`,
-      name: draft.name.trim(),
-      photoUrl: '',
-      qualifications: draft.qualifications.trim(),
-      subjects: subjectsList.length > 0 ? subjectsList : ['General'],
-      grades: [],
-      phone: draft.phone.trim(),
-      email: draft.email.trim(),
-      branchIds: db.branches[0] ? [db.branches[0].id] : [],
-      commissionType: draft.commissionType,
-      commissionValue: Math.max(0, Number(draft.commissionValue) || 0),
-      attendanceRate: 100,
-      status: 'active',
-      joinedDate: new Date().toISOString().slice(0, 10),
-    };
-    updateDb((prev) => ({
-      ...prev,
-      teachers: [teacher, ...prev.teachers],
-    }));
+  const openAddModal = () => {
+    setEditingTeacher(null);
     setDraft({
       name: '',
       qualifications: '',
@@ -81,9 +60,91 @@ export const TeachersModule: React.FC = () => {
       email: '',
       commissionType: 'percentage',
       commissionValue: 70,
+      status: 'active',
     });
+    setModalOpen(true);
+  };
+
+  const openEditModal = (t: Teacher) => {
+    setEditingTeacher(t);
+    setDraft({
+      name: t.name,
+      qualifications: t.qualifications || '',
+      subjects: (t.subjects || []).join(', '),
+      phone: t.phone || '',
+      email: t.email || '',
+      commissionType: t.commissionType,
+      commissionValue: t.commissionValue,
+      status: t.status,
+    });
+    setModalOpen(true);
+  };
+
+  const saveTeacher = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft.name.trim()) return;
+    const subjectsList = draft.subjects
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (editingTeacher) {
+      updateDb((prev) => ({
+        ...prev,
+        teachers: prev.teachers.map((t) =>
+          t.id === editingTeacher.id
+            ? {
+                ...t,
+                name: draft.name.trim(),
+                qualifications: draft.qualifications.trim(),
+                subjects: subjectsList.length > 0 ? subjectsList : ['General'],
+                phone: draft.phone.trim(),
+                email: draft.email.trim(),
+                commissionType: draft.commissionType,
+                commissionValue: Math.max(0, Number(draft.commissionValue) || 0),
+                status: draft.status,
+              }
+            : t,
+        ),
+      }));
+      pushToast(`Updated lecturer ${draft.name.trim()}.`, 'success');
+    } else {
+      const teacher: Teacher = {
+        id: `tch-${Date.now()}`,
+        name: draft.name.trim(),
+        photoUrl: '',
+        qualifications: draft.qualifications.trim(),
+        subjects: subjectsList.length > 0 ? subjectsList : ['General'],
+        grades: [],
+        phone: draft.phone.trim(),
+        email: draft.email.trim(),
+        branchIds: db.branches[0] ? [db.branches[0].id] : [],
+        commissionType: draft.commissionType,
+        commissionValue: Math.max(0, Number(draft.commissionValue) || 0),
+        attendanceRate: 100,
+        status: draft.status,
+        joinedDate: new Date().toISOString().slice(0, 10),
+      };
+      updateDb((prev) => ({
+        ...prev,
+        teachers: [teacher, ...prev.teachers],
+      }));
+      pushToast(`Added lecturer ${teacher.name}.`, 'success');
+    }
+    setEditingTeacher(null);
     setModalOpen(false);
-    pushToast(`Added lecturer ${teacher.name}.`, 'success');
+  };
+
+  const confirmDeleteTeacher = () => {
+    if (!deleteTarget) return;
+    updateDb((prev) => ({
+      ...prev,
+      teachers: prev.teachers.filter((t) => t.id !== deleteTarget.id),
+      classes: prev.classes.map((c) =>
+        c.teacherId === deleteTarget.id ? { ...c, teacherId: '' } : c,
+      ),
+    }));
+    pushToast(`Removed lecturer ${deleteTarget.name}.`, 'info');
+    setDeleteTarget(null);
   };
 
   return (
@@ -95,7 +156,7 @@ export const TeachersModule: React.FC = () => {
         </div>
         <button
           type="button"
-          onClick={() => setModalOpen(true)}
+          onClick={openAddModal}
           className="theme-accent-btn inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg"
         >
           <Plus className="w-4 h-4" /> {tr('Add Teacher')}
@@ -107,7 +168,7 @@ export const TeachersModule: React.FC = () => {
           title="No teachers added yet"
           description="Register teachers and configure their commission structure to assign classes and calculate payouts."
           actionLabel="Add Teacher"
-          onAction={() => setModalOpen(true)}
+          onAction={openAddModal}
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -139,9 +200,27 @@ export const TeachersModule: React.FC = () => {
                   {(t.phone || t.email) && (
                     <p className="text-xs text-[#64748B] mt-1 font-mono-num">{[t.phone, t.email].filter(Boolean).join(' · ')}</p>
                   )}
-                  <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap justify-between gap-2 text-xs">
-                    <span className="font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Payout')}: {payoutRule}</span>
-                    <span className="text-[#15803D] font-mono-num">{t.attendanceRate}% {tr('attendance')}</span>
+                  <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Payout')}: {payoutRule}</span>
+                      <span className="ml-2 text-[#15803D] font-mono-num">{t.attendanceRate}% {tr('attendance')}</span>
+                    </div>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(t)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#10233F] border border-slate-300 rounded-md hover:bg-slate-50"
+                      >
+                        <Edit2 className="w-3 h-3" /> {tr('Edit')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(t)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 border border-red-200 rounded-md hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3 h-3" /> {tr('Delete')}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </article>
@@ -150,15 +229,22 @@ export const TeachersModule: React.FC = () => {
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Add Teacher / Lecturer">
-        <form onSubmit={addTeacher} className="space-y-3.5">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingTeacher(null);
+        }}
+        title={editingTeacher ? 'Edit Teacher / Lecturer' : 'Add Teacher / Lecturer'}
+      >
+        <form onSubmit={saveTeacher} className="space-y-3.5">
           <label className="block">
             <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Full Name *')}</span>
             <input required value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
           </label>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
-              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Qualifications')}</span>
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Qualifications (Optional)')}</span>
               <input value={draft.qualifications} onChange={(e) => setDraft({ ...draft, qualifications: e.target.value })} placeholder={tr('e.g. B.Sc. (Hons)')} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
             </label>
             <label className="block">
@@ -168,15 +254,15 @@ export const TeachersModule: React.FC = () => {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
-              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Phone')}</span>
-              <input value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Phone (Optional)')}</span>
+              <input value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} placeholder="077 123 4567" className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
             </label>
             <label className="block">
-              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Email')}</span>
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Email (Optional)')}</span>
               <input type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
             </label>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <label className="block">
               <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Commission Model')}</span>
               <select value={draft.commissionType} onChange={(e) => setDraft({ ...draft, commissionType: e.target.value as Teacher['commissionType'] })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
@@ -190,13 +276,35 @@ export const TeachersModule: React.FC = () => {
               <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Value')}</span>
               <input type="number" min={0} value={draft.commissionValue} onChange={(e) => setDraft({ ...draft, commissionValue: Number(e.target.value) })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num" />
             </label>
+            <label className="block col-span-2 sm:col-span-1">
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Status')}</span>
+              <select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value as Teacher['status'] })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+                <option value="active">{tr('Active')}</option>
+                <option value="inactive">{tr('Inactive')}</option>
+              </select>
+            </label>
           </div>
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
             <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-sm border border-slate-300 rounded-lg">{tr('Cancel')}</button>
-            <button type="submit" className="theme-accent-btn px-5 py-2 text-sm font-semibold rounded-lg">{tr('Save Teacher')}</button>
+            <button type="submit" className="theme-accent-btn px-5 py-2 text-sm font-semibold rounded-lg">
+              {tr(editingTeacher ? 'Update Teacher' : 'Save Teacher')}
+            </button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteTeacher}
+        title="Delete Teacher"
+        description={
+          deleteTarget
+            ? `Remove ${deleteTarget.name}? Any classes assigned to them (${db.classes.filter((c) => c.teacherId === deleteTarget.id).length}) will be set to TBD so you can assign another teacher later.`
+            : ''
+        }
+        confirmLabel="Delete Teacher"
+      />
     </div>
   );
 };
@@ -261,6 +369,15 @@ export const StaffModule: React.FC = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<StaffMember['role']>('Cashier');
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [editStaffDraft, setEditStaffDraft] = useState({
+    name: '',
+    email: '',
+    phone: '',
+    role: 'Cashier' as StaffMember['role'],
+    status: 'active' as StaffMember['status'],
+  });
+  const [deleteStaffTarget, setDeleteStaffTarget] = useState<StaffMember | null>(null);
 
   const institutionKey = getInstitutionKey();
   const staffLoginUrl =
@@ -1236,6 +1353,7 @@ export const StaffModule: React.FC = () => {
                     </th>
                   ))}
                   <th className="py-2.5 pl-3 text-right font-semibold">{tr('Status')}</th>
+                  <th className="py-2.5 pl-3 text-right font-semibold">{tr('Actions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1243,7 +1361,9 @@ export const StaffModule: React.FC = () => {
                   <tr key={st.id} className="hover:bg-slate-50">
                     <td className="py-3 pr-3">
                       <p className="font-bold" style={{ color: 'var(--theme-primary)' }}>{st.name}</p>
-                      {st.email && <p className="text-[11px] text-[#64748B]">{st.email}</p>}
+                      {(st.email || st.phone) && (
+                        <p className="text-[11px] text-[#64748B]">{[st.email, st.phone].filter(Boolean).join(' · ')}</p>
+                      )}
                     </td>
                     <td className="py-3 pr-3 text-[#475569]">{tr(st.role)}</td>
                     {permKeys.map((k) => (
@@ -1257,6 +1377,33 @@ export const StaffModule: React.FC = () => {
                       </td>
                     ))}
                     <td className="py-3 pl-3 text-right"><StatusLabel status={st.status} /></td>
+                    <td className="py-3 pl-3 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingStaff(st);
+                            setEditStaffDraft({
+                              name: st.name,
+                              email: st.email || '',
+                              phone: st.phone || '',
+                              role: st.role,
+                              status: st.status,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#10233F] border border-slate-300 rounded-md hover:bg-slate-100"
+                        >
+                          <Edit2 className="w-3 h-3" /> {tr('Edit')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteStaffTarget(st)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-700 border border-red-200 rounded-md hover:bg-red-50"
+                        >
+                          <Trash2 className="w-3 h-3" /> {tr('Delete')}
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -1546,6 +1693,116 @@ export const StaffModule: React.FC = () => {
         title="Remove Staff Login Account"
         description={`Are you sure you want to permanently remove login access for ${deleteTarget?.displayName} (${deleteTarget?.username})?`}
         confirmLabel="Remove Account"
+      />
+
+      <Modal
+        open={Boolean(editingStaff)}
+        onClose={() => setEditingStaff(null)}
+        title="Edit Staff Member"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!editingStaff || !editStaffDraft.name.trim()) return;
+            updateDb((prev) => ({
+              ...prev,
+              staff: prev.staff.map((st) =>
+                st.id === editingStaff.id
+                  ? {
+                      ...st,
+                      name: editStaffDraft.name.trim(),
+                      email: editStaffDraft.email.trim(),
+                      phone: editStaffDraft.phone.trim(),
+                      role: editStaffDraft.role,
+                      status: editStaffDraft.status,
+                    }
+                  : st,
+              ),
+            }));
+            pushToast(`Updated staff member ${editStaffDraft.name.trim()}.`, 'success');
+            setEditingStaff(null);
+          }}
+          className="space-y-3.5"
+        >
+          <label className="block">
+            <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Full Name *')}</span>
+            <input
+              required
+              value={editStaffDraft.name}
+              onChange={(e) => setEditStaffDraft((d) => ({ ...d, name: e.target.value }))}
+              className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+            />
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Email (Optional)')}</span>
+              <input
+                type="email"
+                value={editStaffDraft.email}
+                onChange={(e) => setEditStaffDraft((d) => ({ ...d, email: e.target.value }))}
+                className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Phone (Optional)')}</span>
+              <input
+                value={editStaffDraft.phone}
+                onChange={(e) => setEditStaffDraft((d) => ({ ...d, phone: e.target.value }))}
+                className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+              />
+            </label>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Role')}</span>
+              <select
+                value={editStaffDraft.role}
+                onChange={(e) => setEditStaffDraft((d) => ({ ...d, role: e.target.value as StaffMember['role'] }))}
+                className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                {(['Branch Manager', 'Administrator', 'Cashier', 'Receptionist', 'Attendance Operator', 'Academic Coordinator', 'Accountant'] as const).map((r) => (
+                  <option key={r} value={r}>{tr(r)}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Status')}</span>
+              <select
+                value={editStaffDraft.status}
+                onChange={(e) => setEditStaffDraft((d) => ({ ...d, status: e.target.value as StaffMember['status'] }))}
+                className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+              >
+                <option value="active">{tr('Active')}</option>
+                <option value="suspended">{tr('Suspended')}</option>
+              </select>
+            </label>
+          </div>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+            <button type="button" onClick={() => setEditingStaff(null)} className="px-4 py-2 text-xs border border-slate-300 rounded-lg">{tr('Cancel')}</button>
+            <button type="submit" className="theme-accent-btn px-5 py-2 text-xs font-bold rounded-lg">{tr('Update Staff Member')}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteStaffTarget)}
+        onClose={() => setDeleteStaffTarget(null)}
+        onConfirm={() => {
+          if (!deleteStaffTarget) return;
+          updateDb((prev) => ({
+            ...prev,
+            staff: prev.staff.filter((s) => s.id !== deleteStaffTarget.id),
+          }));
+          pushToast(`Removed staff member ${deleteStaffTarget.name}.`, 'info');
+          setDeleteStaffTarget(null);
+        }}
+        title="Delete Staff Member"
+        description={
+          deleteStaffTarget
+            ? `Remove ${deleteStaffTarget.name} from your Office Staff Directory?`
+            : ''
+        }
+        confirmLabel="Delete Staff"
       />
     </div>
   );

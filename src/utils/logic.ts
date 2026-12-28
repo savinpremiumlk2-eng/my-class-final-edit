@@ -417,7 +417,7 @@ export function getGatePassDates(
   }
 }
 
-/** Returns the active gate pass allowing a student free class entry on a date, if any. */
+/** Returns the active gate pass allowing a student free class entry for a specific class on a date, if any. */
 export function findActiveGatePass(
   student?: Pick<Student, 'gatePasses'> | null,
   classId?: string,
@@ -425,11 +425,18 @@ export function findActiveGatePass(
 ): StudentGatePass | undefined {
   const passes = student?.gatePasses;
   if (!Array.isArray(passes) || passes.length === 0) return undefined;
+  if (!classId || classId === 'all') return undefined;
   return passes.find((p) => {
     if (p.status !== 'active') return false;
+    if (!p.classId || p.classId !== classId) return false;
+    if (p.passType === 'one_day') {
+      const start = p.validFrom || p.validUntil;
+      if (!start || dateStr !== start) return false;
+      if (p.validUntil && dateStr > p.validUntil) return false;
+      return true;
+    }
     if (p.validFrom && dateStr < p.validFrom) return false;
     if (p.validUntil && dateStr > p.validUntil) return false;
-    if (p.classId && classId && classId !== 'all' && p.classId !== classId) return false;
     return true;
   });
 }
@@ -547,11 +554,23 @@ export function downloadCsv(
   URL.revokeObjectURL(url);
 }
 
-/** Validates Sri Lankan mobile/landline phone numbers loosely (9–12 digits). */
+/** Normalizes a Sri Lankan phone number into local 10-digit format (prepends 0 when missing). */
+export function normalizeSriLankanPhone(phone: string): string {
+  const trimmed = phone.trim();
+  if (!trimmed) return '';
+  const digits = trimmed.replace(/[\s\-()+]/g, '');
+  if (/^[1-9]\d{8}$/.test(digits)) return `0${digits}`;
+  if (digits.startsWith('94') && digits.length === 11) return `0${digits.slice(2)}`;
+  if (digits.startsWith('0') && digits.length === 10) return digits;
+  return trimmed;
+}
+
+/** Validates Sri Lankan mobile/landline phone numbers (accepts 9-digit numbers missing leading 0, 10-digit 0-prefix, or 11-digit 94-prefix). */
 export function validateSriLankanPhone(phone: string): boolean {
   const digits = phone.replace(/[\s\-()+]/g, '');
   if (digits.startsWith('94') && digits.length === 11) return true;
   if (digits.startsWith('0') && digits.length === 10) return true;
+  if (/^[1-9]\d{8}$/.test(digits)) return true;
   return false;
 }
 

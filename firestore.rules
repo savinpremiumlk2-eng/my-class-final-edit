@@ -175,6 +175,7 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(centreKey) && (
         isAdmin() ||
+        (isSignedIn() && incoming().ownerUid == request.auth.uid && incoming().status == 'pending') ||
         (isEmailVerified() && incoming().ownerUid == request.auth.uid)
       );
       allow update: if isValidId(centreKey) && (
@@ -199,7 +200,7 @@ service cloud.firestore {
     match /platformCentres/{centreKey} {
       allow get: if isValidId(centreKey) && (
         isAdmin() ||
-        (isEmailVerified() && (
+        (isSignedIn() && (
           resource == null ||
           resource.data.ownerUid == request.auth.uid ||
           resource.data.email == authEmailLower()
@@ -208,6 +209,12 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(centreKey) && (
         isAdmin() ||
+        (
+          isSignedIn() &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().email == authEmailLower() &&
+          incoming().status == 'pending'
+        ) ||
         (
           isEmailVerified() &&
           incoming().ownerUid == request.auth.uid &&

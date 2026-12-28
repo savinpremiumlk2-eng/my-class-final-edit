@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Plus } from 'lucide-react';
+import { AlertTriangle, Edit2, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '../../data/dataService';
 import { detectTimetableConflict, formatLkr } from '../../utils/logic';
 import type { ClassItem } from '../../types';
-import { EmptyState, Modal, StatusLabel } from '../ui/SharedUI';
+import { ConfirmDialog, EmptyState, Modal, StatusLabel } from '../ui/SharedUI';
 
 export const ClassesModule: React.FC = () => {
   const { db, updateDb, pushToast, tr } = useApp();
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingClassId, setEditingClassId] = useState<string | null>(null);
+  const [deleteClassTarget, setDeleteClassTarget] = useState<ClassItem | null>(null);
   const [draft, setDraft] = useState<Omit<ClassItem, 'id' | 'enrolledCount'>>({
     title: '',
     subject: 'Mathematics',
@@ -29,6 +31,7 @@ export const ClassesModule: React.FC = () => {
   });
 
   const openModal = () => {
+    setEditingClassId(null);
     setDraft({
       title: '',
       subject: 'Mathematics',
@@ -51,10 +54,34 @@ export const ClassesModule: React.FC = () => {
     setModalOpen(true);
   };
 
+  const openEditModal = (c: ClassItem) => {
+    setEditingClassId(c.id);
+    setDraft({
+      title: c.title,
+      subject: c.subject,
+      grade: c.grade,
+      teacherId: c.teacherId || '',
+      branchId: c.branchId || '',
+      hallId: c.hallId || '',
+      mode: c.mode,
+      session: c.session,
+      dayOfWeek: c.dayOfWeek,
+      startTime: c.startTime,
+      endTime: c.endTime,
+      monthlyFee: c.monthlyFee,
+      capacity: c.capacity,
+      type: c.type,
+      status: c.status,
+      description: c.description || '',
+      startDate: c.startDate || new Date().toISOString().slice(0, 10),
+    });
+    setModalOpen(true);
+  };
+
   const conflicts =
     draft.hallId || draft.teacherId
       ? detectTimetableConflict(db.classes, {
-          id: '__new__',
+          id: editingClassId || '__new__',
           dayOfWeek: draft.dayOfWeek,
           startTime: draft.startTime,
           endTime: draft.endTime,
@@ -69,17 +96,52 @@ export const ClassesModule: React.FC = () => {
       pushToast('Enter a class title.', 'error');
       return;
     }
-    const newCls: ClassItem = {
-      ...draft,
-      branchId: draft.branchId || db.branches[0]?.id || '',
-      teacherId: draft.teacherId || db.teachers[0]?.id || '',
-      hallId: draft.hallId || db.halls[0]?.id || '',
-      id: `cls-${Date.now()}`,
-      enrolledCount: 0,
-    };
-    updateDb((prev) => ({ ...prev, classes: [newCls, ...prev.classes] }));
-    pushToast(`Created class "${newCls.title}".`, 'success');
+    if (editingClassId) {
+      updateDb((prev) => ({
+        ...prev,
+        classes: prev.classes.map((c) =>
+          c.id === editingClassId
+            ? {
+                ...c,
+                ...draft,
+                title: draft.title.trim(),
+                branchId: draft.branchId || c.branchId || prev.branches[0]?.id || '',
+                teacherId: draft.teacherId,
+                hallId: draft.hallId,
+              }
+            : c,
+        ),
+      }));
+      pushToast(`Updated class "${draft.title.trim()}".`, 'success');
+    } else {
+      const newCls: ClassItem = {
+        ...draft,
+        title: draft.title.trim(),
+        branchId: draft.branchId || db.branches[0]?.id || '',
+        teacherId: draft.teacherId,
+        hallId: draft.hallId,
+        id: `cls-${Date.now()}`,
+        enrolledCount: 0,
+      };
+      updateDb((prev) => ({ ...prev, classes: [newCls, ...prev.classes] }));
+      pushToast(`Created class "${newCls.title}".`, 'success');
+    }
+    setEditingClassId(null);
     setModalOpen(false);
+  };
+
+  const confirmDeleteClass = () => {
+    if (!deleteClassTarget) return;
+    updateDb((prev) => ({
+      ...prev,
+      classes: prev.classes.filter((c) => c.id !== deleteClassTarget.id),
+      students: prev.students.map((s) => ({
+        ...s,
+        enrolledClassIds: s.enrolledClassIds.filter((id) => id !== deleteClassTarget.id),
+      })),
+    }));
+    pushToast(`Deleted class "${deleteClassTarget.title}".`, 'info');
+    setDeleteClassTarget(null);
   };
 
   return (
@@ -96,7 +158,7 @@ export const ClassesModule: React.FC = () => {
 
       {db.teachers.length === 0 && (
         <div className="bg-sky-50 border border-sky-200 rounded-xl p-3.5 text-xs text-[#0369A1]">
-          {tr('Tip: Add Teachers first so you can assign every new class to a lecturer.')}
+          {tr('Tip: Add Teachers anytime — you can edit any class later to assign or change its teacher.')}
         </div>
       )}
 
@@ -123,7 +185,7 @@ export const ClassesModule: React.FC = () => {
                 <p className="text-xs text-[#64748B] mt-1">{tr(c.subject)} · {tr(c.grade)} · {tr(c.mode)} · {tr(c.type)}</p>
                 {c.description && <p className="text-xs text-[#475569] mt-3 leading-relaxed flex-1">{c.description}</p>}
                 <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5 text-xs">
-                  <p><span className="text-[#64748B]">{tr('Teacher')}:</span> {teacher?.name ?? tr('TBD')}</p>
+                  <p><span className="text-[#64748B]">{tr('Teacher')}:</span> <strong>{teacher?.name ?? tr('TBD / Unassigned')}</strong></p>
                   <p><span className="text-[#64748B]">{tr('Schedule')}:</span> {tr(c.dayOfWeek)} · <span className="font-mono-num">{c.startTime}–{c.endTime}</span></p>
                   <p><span className="text-[#64748B]">{tr('Hall')}:</span> {hall?.name ?? (c.mode === 'Online' ? tr('Online') : tr('Unassigned'))}</p>
                   <div className="flex items-center justify-between pt-1">
@@ -133,6 +195,22 @@ export const ClassesModule: React.FC = () => {
                   <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
                     <div className="h-full" style={{ width: `${fillPct}%`, backgroundColor: 'var(--theme-accent)' }} />
                   </div>
+                  <div className="flex items-center justify-end gap-1.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(c)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#10233F] border border-slate-300 rounded-md hover:bg-slate-50"
+                    >
+                      <Edit2 className="w-3 h-3" /> {tr(teacher ? 'Edit' : 'Edit / Assign Teacher')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteClassTarget(c)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 border border-red-200 rounded-md hover:bg-red-50"
+                    >
+                      <Trash2 className="w-3 h-3" /> {tr('Delete')}
+                    </button>
+                  </div>
                 </div>
               </article>
             );
@@ -140,7 +218,15 @@ export const ClassesModule: React.FC = () => {
         </div>
       )}
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Create Class / Batch" subtitle="Automatic hall and teacher conflict detection runs live.">
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingClassId(null);
+        }}
+        title={editingClassId ? 'Edit Class / Batch' : 'Create Class / Batch'}
+        subtitle="Automatic hall and teacher conflict detection runs live."
+      >
         <form onSubmit={saveClass} className="space-y-4">
           {conflicts.length > 0 && (
             <div className="flex items-start gap-2 text-xs text-[#B45309] bg-amber-50 border border-amber-200 rounded-lg p-3">
@@ -161,13 +247,15 @@ export const ClassesModule: React.FC = () => {
             <label className="block">
               <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Teacher')}</span>
               <select value={draft.teacherId} onChange={(e) => setDraft({ ...draft, teacherId: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
-                {db.teachers.length === 0 ? <option value="">{tr('TBD')}</option> : db.teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                <option value="">{tr('TBD / Assign later')}</option>
+                {db.teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             </label>
             <label className="block">
               <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Hall (Optional)')}</span>
               <select value={draft.hallId} onChange={(e) => setDraft({ ...draft, hallId: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
-                {db.halls.length === 0 ? <option value="">{tr('Unassigned')}</option> : db.halls.map((h) => <option key={h.id} value={h.id}>{h.name} ({h.capacity} {tr('seats')})</option>)}
+                <option value="">{tr('Unassigned')}</option>
+                {db.halls.map((h) => <option key={h.id} value={h.id}>{h.name} ({h.capacity} {tr('seats')})</option>)}
               </select>
             </label>
           </div>
@@ -176,17 +264,37 @@ export const ClassesModule: React.FC = () => {
             <label className="block"><span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Start')}</span><input type="time" value={draft.startTime} onChange={(e) => setDraft({ ...draft, startTime: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num" /></label>
             <label className="block"><span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('End')}</span><input type="time" value={draft.endTime} onChange={(e) => setDraft({ ...draft, endTime: e.target.value })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num" /></label>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <label className="block"><span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Monthly Fee (LKR)')}</span><input type="number" min={0} value={draft.monthlyFee} onChange={(e) => setDraft({ ...draft, monthlyFee: Number(e.target.value) })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num" /></label>
             <label className="block"><span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Capacity')}</span><input type="number" min={1} value={draft.capacity} onChange={(e) => setDraft({ ...draft, capacity: Number(e.target.value) })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono-num" /></label>
+            <label className="block col-span-2 sm:col-span-1">
+              <span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Status')}</span>
+              <select value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value as ClassItem['status'] })} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+                <option value="active">{tr('Active')}</option>
+                <option value="inactive">{tr('Inactive')}</option>
+              </select>
+            </label>
           </div>
           <label className="block"><span className="text-xs font-semibold" style={{ color: 'var(--theme-primary)' }}>{tr('Description')}</span><input value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder={tr('Optional batch overview...')} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" /></label>
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
             <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-sm border border-slate-300 rounded-lg">{tr('Cancel')}</button>
-            <button type="submit" className="theme-accent-btn px-5 py-2 text-sm font-semibold rounded-lg">{tr('Save Class')}</button>
+            <button type="submit" className="theme-accent-btn px-5 py-2 text-sm font-semibold rounded-lg">{tr(editingClassId ? 'Update Class' : 'Save Class')}</button>
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteClassTarget)}
+        onClose={() => setDeleteClassTarget(null)}
+        onConfirm={confirmDeleteClass}
+        title="Delete Class"
+        description={
+          deleteClassTarget
+            ? `Delete "${deleteClassTarget.title}"? Enrolled students will be unenrolled from this class.`
+            : ''
+        }
+        confirmLabel="Delete Class"
+      />
     </div>
   );
 };
